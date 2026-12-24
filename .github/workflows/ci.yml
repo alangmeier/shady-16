@@ -229,5 +229,5 @@ jobs:
           prerelease=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then prerelease=(--prerelease); fi
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
-            --title "Shady 16 $GITHUB_REF_NAME" "${prerelease[@]}" \
+            --title "$GITHUB_REF_NAME" "${prerelease[@]}" \
             "dist/shady-16-web-$VERSION.zip" dist/compose.yaml

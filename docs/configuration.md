@@ -102,6 +102,8 @@ When more than 256 requests wait for their turn, further ones get a `503` and ca
 - `compose.build.yaml` builds the image from a checkout instead: `docker compose -f compose.yaml -f compose.build.yaml up -d --build`. It is tagged `shady-16:local`, never as the GHCR image.
 - The container runs as uid `10001`. The named volume in `compose.yaml` handles this. If you bind-mount a host folder to `/data`, run `chown 10001 <folder>` first.
 - Mount photos read-only (`:ro`).
+- **Podman:** install `podman-compose` and use it in place of `docker compose`; the same `compose.yaml` works.
+- **SELinux** (Fedora, RHEL): the container can't read a photos folder that isn't labelled for it, so the library stays empty. Mount it with `:ro,z`, for example `./photos:/photos:ro,z`. This changes the SELinux label of the files in that folder, so don't use it on a whole home directory.
 
 ## Verify a release
 

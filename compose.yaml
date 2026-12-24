@@ -1,0 +1,20 @@
+# docker compose up -d   ->   http://localhost:8080
+services:
+  shady:
+    # Set SHADY_VERSION (in the shell or a .env next to this file) to pin a release:
+    # 0.1.0, 0.1 to follow its patches, or main for the latest build of main.
+    image: ghcr.io/alangmeier/shady-16:${SHADY_VERSION:-latest}
+    ports:
+      - "8080:8080"
+    environment:
+      SHADY_PHOTOS_DIR: /photos       # a folder library, no config file needed
+      # SHADY_AUTH_TOKEN: change-me   # recommended outside your own machine
+      # IMMICH_API_KEY: ...           # when using an Immich library in shady.toml
+    volumes:
+      - shady-data:/data              # edits and thumbnail cache
+      - ./photos:/photos:ro           # your photos, read-only
+      # - ./shady.toml:/config/shady.toml:ro
+    restart: unless-stopped
+
+volumes:
+  shady-data:

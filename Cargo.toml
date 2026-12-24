@@ -1,0 +1,21 @@
+[workspace]
+resolver = "2"
+members = ["core", "server"]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2021"
+license = "AGPL-3.0-only"
+repository = "https://github.com/alangmeier/shady-16"
+rust-version = "1.88" # rawler
+
+[profile.release]
+lto = "thin"
+codegen-units = 1
+
+# Image processing is unusably slow unoptimized; keep dev builds fast enough to try the app.
+[profile.dev.package."*"]
+opt-level = 2
+
+[profile.dev.package.shady-core]
+opt-level = 2

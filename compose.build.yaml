@@ -1,0 +1,6 @@
+# Builds the image from this checkout instead of pulling it from GHCR:
+#   docker compose -f compose.yaml -f compose.build.yaml up -d --build
+services:
+  shady:
+    build: .
+    image: shady-16:local   # never tagged as the GHCR image

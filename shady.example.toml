@@ -1,0 +1,28 @@
+# Shady 16 configuration. Copy to shady.toml and adjust.
+# Every [server] key is optional; the values below are the defaults.
+
+[server]
+bind = "0.0.0.0:8080"
+data_dir = "data"          # edits (.json sidecars) and thumbnail cache
+web_dir = "web"            # built web app, served at /
+auth_token = ""            # shared secret; empty = no auth (or set SHADY_AUTH_TOKEN)
+allowed_hosts = []         # public host names answered without a token, e.g. ["photos.example.com"]
+preview_source_size = 2560 # longest side of the working copy used for previews
+max_megapixels = 200       # larger photos are refused, to bound memory use
+thumbnail_cache_mb = 256   # disk space for all saved thumbnails together; 0 = save none
+cors_origins = []          # extra browser origins, e.g. ["http://localhost:5000"] for flutter run
+
+# A folder on this machine. Shady 16 only reads it.
+[[library]]
+kind = "folder"
+id = "photos"
+name = "Photos"
+path = "/photos"
+
+# An Immich server. Create an API key in Immich under Account Settings > API Keys.
+[[library]]
+kind = "immich"
+id = "immich"
+name = "Immich"
+url = "http://immich-server:2283"
+api_key_env = "IMMICH_API_KEY"

@@ -1,0 +1,11 @@
+.git
+.github
+.claude
+target
+data
+docs
+app/build
+app/.dart_tool
+*.md
+!app/**/*.md
+docs-site

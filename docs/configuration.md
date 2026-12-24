@@ -1,0 +1,125 @@
+# Configuration
+
+Shady 16 reads a TOML file (default `shady.toml`, in Docker `/config/shady.toml`). Start from [`shady.example.toml`](../shady.example.toml). Environment variables override the file.
+
+## `[server]`
+
+| Key | Default | Env override | Meaning |
+|---|---|---|---|
+| `bind` | `0.0.0.0:8080` | `SHADY_BIND` | Listen address |
+| `data_dir` | `data` | `SHADY_DATA_DIR` | Edits and thumbnail cache. **Back this up**: it holds your edits. |
+| `web_dir` | `web` | `SHADY_WEB_DIR` | Built web app served at `/`. If missing, only the API is served. |
+| `auth_token` | empty | `SHADY_AUTH_TOKEN` | Shared secret clients must send. Empty disables auth; see [Access](#access). |
+| `allowed_hosts` | `[]` | `SHADY_ALLOWED_HOSTS` (comma-separated) | Public host names a server without a token answers to; see [Access](#access). |
+| `preview_source_size` | `2560` | | Longest side of the in-memory working copy used for previews. Higher is sharper when zoomed, but slower. |
+| `max_megapixels` | `200` | | Larger photos are refused. See [Memory](#memory). |
+| `thumbnail_cache_mb` | `256` | | How much disk space all saved thumbnails may take together, in MB. One takes about 50 KB, so the default holds about 5000. When it is full, the ones not looked at for the longest time are deleted, and made again when needed. `0` saves none. |
+| `cors_origins` | `[]` | | Extra browser origins allowed to call the API (only for development). The web app that Shady 16 serves talks only to its own server. |
+
+Other variables:
+
+- `SHADY_CONFIG`: path of the config file.
+- `SHADY_PHOTOS_DIR`: adds a folder library with id `photos`. This alone is enough to run without a file.
+- `RUST_LOG`: log filter, e.g. `shady=debug`.
+
+## Access
+
+Shady 16 has no user accounts. The access token is optional, and none is set by default.
+
+- **Without a token**, anyone who can reach the server can see, edit and export every photo in every library. Use this only on your own machine or a network you trust. The server says so in the log when it starts.
+- **With a token** (`auth_token` or `SHADY_AUTH_TOKEN`), clients must enter it first. Set one whenever anyone else can reach the server. Use a long random value, for example from `openssl rand -base64 24`.
+
+Without a token, the server answers only to an IP address or a local name: `localhost`, a name without a dot such as `nas`, or one ending in `.local`, `.lan`, `.home`, `.home.arpa` or `.internal`. Otherwise a website you visit could reach it through your browser. If you open it under another name, for example through a reverse proxy that handles sign-in, add that name to `allowed_hosts`.
+
+## Libraries
+
+Each `[[library]]` needs a unique `id` (letters, digits, `-`, `_`). The id is part of every edit's storage path, so **don't rename it** once you have edits. `name` is what the app shows.
+
+### Folder
+
+```toml
+[[library]]
+kind = "folder"
+id = "photos"
+name = "Photos"
+path = "/photos"
+```
+
+All JPEG, PNG, WebP, TIFF and camera RAW files (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2, PEF, SRW and other formats supported by [rawler](https://github.com/dnglab/dnglab)) under `path` (recursively), sorted by path. Hidden files and folders are skipped. Shady 16 only reads the folder, so a read-only mount is fine. New files show up within 30 seconds.
+
+### Immich
+
+```toml
+[[library]]
+kind = "immich"
+id = "immich"
+name = "Immich"
+url = "http://immich-server:2283"
+api_key_env = "IMMICH_API_KEY"   # or: api_key = "..."
+```
+
+Create the key in Immich under *Account Settings → API Keys*. It needs permission to read assets and to search. Shady 16 lists your images newest first and uses Immich's thumbnails.
+
+RAW originals are decoded by Shady 16 at full resolution. Originals Shady 16 cannot decode, such as HEIC or a RAW from an unsupported camera, are edited from Immich's full-size JPEG rendition (or its preview if the full-size one is disabled). Exports from those are limited to that rendition's resolution.
+
+## HTTPS
+
+Shady 16 speaks plain HTTP. That is fine on your home network or over a VPN such as WireGuard or Tailscale. Over the internet, put a reverse proxy with HTTPS in front of it; otherwise anyone on the way can read your token and photos. Set `auth_token` too: HTTPS keeps the connection private, but doesn't ask who is connecting.
+
+With [Caddy](https://caddyserver.com), which gets the certificate by itself, add a service to `compose.yaml`:
+
+```yaml
+services:
+  shady:
+    # As before, but without `ports`: only Caddy is reachable from outside.
+  caddy:
+    image: caddy:2
+    command: caddy reverse-proxy --from photos.example.com --to shady:8080
+    ports:
+      - "80:80"
+      - "443:443"
+    volumes:
+      - caddy-data:/data
+    restart: unless-stopped
+
+volumes:
+  caddy-data:
+```
+
+`photos.example.com` stands for your own domain. It must point to your server, and ports 80 and 443 must reach it.
+
+In the app, a server address without `http://` or `https://` gets `https://`, unless it is on your home network or a VPN (`localhost`, `192.168.…`, `nas`, `nas.local` and the like). Type `http://` to override that.
+
+## Memory
+
+Opening a photo takes memory for a moment: about 15 bytes per pixel, or 35 for RAW files. That is 360 MB or 840 MB for 24 megapixels. Up to four photos are opened at the same time, one per CPU core. On a small server, set `max_megapixels` a little above your largest photo.
+
+When more than 256 requests wait for their turn, further ones get a `503` and can be tried again.
+
+## Docker notes
+
+- `compose.yaml` runs `ghcr.io/alangmeier/shady-16:${SHADY_VERSION:-latest}`; the copy attached to a release defaults to that release. Set `SHADY_VERSION` in the shell or a `.env` next to the file: `0.1.0` pins a release, `0.1` follows its patches, `main` tracks the latest build of `main`.
+- The image is private while the repository is: run `docker login ghcr.io` first, with a token that has `read:packages`.
+- `compose.build.yaml` builds the image from a checkout instead: `docker compose -f compose.yaml -f compose.build.yaml up -d --build`. It is tagged `shady-16:local`, never as the GHCR image.
+- The container runs as uid `10001`. The named volume in `compose.yaml` handles this. If you bind-mount a host folder to `/data`, run `chown 10001 <folder>` first.
+- Mount photos read-only (`:ro`).
+
+## Verify a release
+
+Images and release files are signed by the workflow that builds them, without a key that could leak. To check that an image was built from this repository, with [cosign](https://docs.sigstore.dev/cosign/system_config/installation/) 3 or later:
+
+```sh
+cosign verify ghcr.io/alangmeier/shady-16:0.1.0 \
+  --certificate-identity https://github.com/alangmeier/shady-16/.github/workflows/ci.yml@refs/tags/v0.1.0 \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+```
+
+For the `main` image, the identity ends in `@refs/heads/main`.
+
+With the [GitHub CLI](https://cli.github.com), you can also see which commit and workflow run an image or a downloaded file came from:
+
+```sh
+gh attestation verify oci://ghcr.io/alangmeier/shady-16:0.1.0 --repo alangmeier/shady-16
+gh attestation verify shady-16-web-0.1.0.zip --repo alangmeier/shady-16
+gh attestation verify compose.yaml --repo alangmeier/shady-16
+```

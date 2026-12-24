@@ -1,0 +1,36 @@
+[package]
+name = "shady-server"
+description = "Self-hosted Shady 16 service: photo library adapters, edit storage, previews and export."
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+publish = false
+repository.workspace = true
+rust-version.workspace = true
+
+[[bin]]
+name = "shady"
+path = "src/main.rs"
+
+[dependencies]
+shady-core = { path = "../core" }
+
+anyhow = "1"
+axum = "0.8"
+base64 = "0.22"
+image = { version = "0.25.6", default-features = false, features = ["jpeg", "png", "webp", "tiff"] }
+rawler = "0.7"
+reqwest = { version = "0.12", default-features = false, features = ["json", "rustls-tls"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+thiserror = "2"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "fs", "signal", "sync"] }
+toml = "0.8"
+tower-http = { version = "0.6", features = ["fs", "cors", "set-header", "trace"] }
+tracing = "0.1"
+tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+
+[dev-dependencies]
+tempfile = "3"
+tower = { version = "0.5", features = ["util"] }

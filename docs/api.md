@@ -1,0 +1,21 @@
+# API
+
+JSON over HTTP under `/api`. If `auth_token` is set (see [Access](configuration.md#access)), every endpoint except `/api/health` requires `Authorization: Bearer <token>` or `?token=<token>`. The query parameter is for image URLs and must be percent-encoded. Errors return `{"error": "<message>"}` with a 4xx/5xx status.
+
+`{lib}` is a library id; `{asset}` is an asset id from the asset list.
+
+| Method & path | Body | Returns |
+|---|---|---|
+| `GET /api/health` | | `{status, version, commit, auth_required}`; `commit` is the Git commit the server was built from, `null` if unknown |
+| `GET /api/libraries` | | `[{id, name, kind}]` |
+| `GET /api/libraries/{lib}/assets?cursor=&limit=` | | `{assets: [{id, name, date, edited}], next_cursor}`. `limit` is 1–500, default 100. |
+| `GET …/assets/{asset}/thumbnail` | | JPEG or WebP, cacheable |
+| `GET …/assets/{asset}/edit` | | `{recipe, updated_at}`; `updated_at` is `null` if never edited |
+| `PUT …/assets/{asset}/edit` | `{recipe, name?}` | the saved `{recipe, updated_at}` (sanitized) |
+| `DELETE …/assets/{asset}/edit` | | 204, removes the sidecar |
+| `POST …/assets/{asset}/preview?max_size=1600` | recipe | JPEG; headers `X-Shady-Width`, `X-Shady-Height`. `max_size` is 64–4096. |
+| `POST …/assets/{asset}/export` | `{recipe?, format?, quality?}` | the file, as an attachment |
+
+`recipe` follows [edit-format.md](edit-format.md). Export `format` is `jpeg` (default), `png`, `webp` (lossless) or `tiff`; `quality` (JPEG only) defaults to 92. Without `recipe`, export uses the saved edit.
+
+Status codes: 401 for a missing or wrong token, 403 when a server without a token is addressed by an unknown host name, 404 for an unknown library or asset, 422 for an image that can't be decoded or is larger than `max_megapixels`, 502 when a library can't be read (for example Immich is down or rejects the key), 503 with `Retry-After` when too many requests are waiting. Saving an edit for a photo that isn't in the library is a 404.

@@ -1,0 +1,286 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+
+import '../api/shady_api.dart';
+import '../models/library.dart';
+import '../models/recipe.dart';
+import 'crop_math.dart';
+
+/// State of one editing session: the recipe, undo history, live preview and autosave.
+///
+/// Previews are requested with at most one request in flight; while one runs, further changes
+/// only mark the preview stale, and the newest recipe is sent when it returns. That keeps the
+/// server busy with the latest state instead of a queue of outdated ones.
+class EditorController extends ChangeNotifier {
+  EditorController({
+    required this.api,
+    required this.library,
+    required this.asset,
+  });
+
+  final ShadyApi api;
+  final String library;
+  final Asset asset;
+
+  static const _saveDelay = Duration(milliseconds: 800);
+  static const _maxHistory = 100;
+
+  Recipe _recipe = const Recipe();
+  Recipe _savedRecipe = const Recipe();
+  final List<Recipe> _undo = [];
+  final List<Recipe> _redo = [];
+
+  PreviewImage? preview;
+  String? error;
+  bool loading = true;
+
+  /// While cropping, the preview shows the whole frame and the crop is drafted separately.
+  bool cropping = false;
+  CropRect draftCrop = CropRect.full;
+
+  /// While true, the photo shows the original (no light, color or detail; same framing).
+  bool comparing = false;
+
+  /// Preview of [Recipe.withoutAdjustments], fetched ahead so comparing is instant.
+  PreviewImage? _original;
+  Recipe? _originalRecipe;
+  int _originalSize = 0;
+  bool _originalInFlight = false;
+
+  /// Selected key of [cropAspects]; `Free` means no lock.
+  String cropAspectName = 'Free';
+  double? get cropAspect => cropAspects[cropAspectName];
+
+  /// Width / height of the current preview, 1 until one has loaded.
+  double get imageAspect {
+    final p = preview;
+    return p == null || p.height == 0 ? 1 : p.width / p.height;
+  }
+
+  int _maxSize = 1600;
+  bool _previewInFlight = false;
+  bool _previewStale = false;
+  Timer? _saveTimer;
+  bool _disposed = false;
+
+  Recipe get recipe => _recipe;
+  bool get canUndo => _undo.isNotEmpty;
+  bool get canRedo => _redo.isNotEmpty;
+  bool get hasUnsavedChanges => _recipe != _savedRecipe;
+
+  /// Whether there is anything to compare: some light, color or detail edit, outside cropping.
+  bool get canCompare => !cropping && _recipe.hasAdjustments;
+
+  /// Whether the original for the current framing and size is loaded.
+  bool get _originalReady =>
+      _original != null &&
+      _originalRecipe == _recipe.withoutAdjustments &&
+      _originalSize == _maxSize;
+
+  /// Whether a compare is waiting for the original to load.
+  bool get originalLoading => comparing && !_originalReady;
+
+  /// The image to show: the original while comparing (once loaded), else the edit.
+  PreviewImage? get shownPreview =>
+      comparing && _originalReady ? _original : preview;
+
+  /// Starts showing the original. Call on press; [endCompare] on release.
+  void startCompare() {
+    if (comparing || !canCompare) return;
+    comparing = true;
+    _notify();
+    _requestOriginal();
+  }
+
+  void endCompare() {
+    if (!comparing) return;
+    comparing = false;
+    _notify();
+  }
+
+  Future<void> load() async {
+    try {
+      _recipe = await api.getEdit(library, asset.id);
+      _savedRecipe = _recipe;
+      error = null;
+    } on ShadyException catch (e) {
+      error = e.message;
+    }
+    _notify();
+    _requestPreview();
+  }
+
+  /// Sets the longest preview side in physical pixels. Rounded so window resizes don't spam.
+  void setViewportSize(double longestSide) {
+    final size = ((longestSide / 256).ceil() * 256).clamp(256, 2560);
+    if (size > _maxSize) {
+      _maxSize = size;
+      _requestPreview();
+    }
+  }
+
+  /// Call before a slider drag or any discrete edit, so it can be undone as one step.
+  void beginChange() {
+    _undo.add(_recipe);
+    if (_undo.length > _maxHistory) _undo.removeAt(0);
+    _redo.clear();
+  }
+
+  void update(Recipe recipe) {
+    if (recipe == _recipe) return;
+    _recipe = recipe;
+    if (!recipe.hasAdjustments) comparing = false;
+    _notify();
+    _requestPreview();
+    _scheduleSave();
+  }
+
+  /// A discrete edit: one undo step.
+  void apply(Recipe recipe) {
+    if (recipe == _recipe) return;
+    beginChange();
+    update(recipe);
+  }
+
+  void undo() {
+    if (_undo.isEmpty) return;
+    _redo.add(_recipe);
+    update(_undo.removeLast());
+  }
+
+  void redo() {
+    if (_redo.isEmpty) return;
+    _undo.add(_recipe);
+    update(_redo.removeLast());
+  }
+
+  void reset() => apply(const Recipe());
+
+  void startCrop() {
+    comparing = false;
+    cropping = true;
+    draftCrop = _recipe.crop ?? CropRect.full;
+    _notify();
+    _requestPreview();
+  }
+
+  void updateCrop(CropRect crop) {
+    draftCrop = crop;
+    _notify();
+  }
+
+  void setCropAspect(String name) {
+    cropAspectName = name;
+    draftCrop = centeredCrop(cropAspects[name], imageAspect);
+    _notify();
+  }
+
+  void finishCrop({required bool keep}) {
+    cropping = false;
+    if (keep) {
+      apply(_recipe.copyWith(crop: () => draftCrop));
+    } else {
+      _notify();
+    }
+    _requestPreview();
+  }
+
+  /// Saves immediately if anything is pending. Call when leaving the editor.
+  Future<void> flush() async {
+    _saveTimer?.cancel();
+    if (hasUnsavedChanges) await _save();
+  }
+
+  void _scheduleSave() {
+    _saveTimer?.cancel();
+    _saveTimer = Timer(_saveDelay, () => unawaited(_save()));
+  }
+
+  Future<void> _save() async {
+    final recipe = _recipe;
+    try {
+      if (recipe.isIdentity) {
+        await api.deleteEdit(library, asset.id);
+      } else {
+        await api.saveEdit(library, asset.id, asset.name, recipe);
+      }
+      _savedRecipe = recipe;
+      error = null;
+    } on ShadyException catch (e) {
+      error = 'Not saved: ${e.message}';
+    }
+    _notify();
+  }
+
+  /// The recipe the preview should show: without the crop while cropping.
+  Recipe get _previewRecipe =>
+      cropping ? _recipe.copyWith(crop: () => null) : _recipe;
+
+  void _requestPreview() {
+    if (_previewInFlight) {
+      _previewStale = true;
+      return;
+    }
+    unawaited(_fetchPreview());
+  }
+
+  Future<void> _fetchPreview() async {
+    _previewInFlight = true;
+    _previewStale = false;
+    loading = true;
+    _notify();
+    try {
+      preview = await api.preview(library, asset.id, _previewRecipe, _maxSize);
+      if (error != null && !error!.startsWith('Not saved')) error = null;
+    } on ShadyException catch (e) {
+      error = e.message;
+    }
+    _previewInFlight = false;
+    loading = _previewStale;
+    _notify();
+    if (_disposed) return;
+    if (_previewStale) {
+      unawaited(_fetchPreview());
+    } else {
+      // The edit is on screen; now fetch the original ahead of a compare.
+      _requestOriginal();
+    }
+  }
+
+  void _requestOriginal() {
+    if (_originalInFlight || !canCompare || _originalReady) return;
+    unawaited(_fetchOriginal());
+  }
+
+  Future<void> _fetchOriginal() async {
+    _originalInFlight = true;
+    final recipe = _recipe.withoutAdjustments;
+    final size = _maxSize;
+    var ok = false;
+    try {
+      _original = await api.preview(library, asset.id, recipe, size);
+      _originalRecipe = recipe;
+      _originalSize = size;
+      ok = true;
+    } on ShadyException {
+      // Comparing keeps showing the edit; the next finished preview tries again.
+    }
+    _originalInFlight = false;
+    if (_disposed || !comparing) return;
+    _notify();
+    // Framing or size changed meanwhile: fetch again for the current one.
+    if (ok) _requestOriginal();
+  }
+
+  void _notify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _saveTimer?.cancel();
+    super.dispose();
+  }
+}

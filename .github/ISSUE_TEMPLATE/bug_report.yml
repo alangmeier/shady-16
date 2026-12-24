@@ -1,0 +1,75 @@
+name: Bug report
+description: Something in Shady 16 does not work as it should.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for taking the time to report a bug.
+        **Security problems go through private reporting, not issues.** Report them at [Security > Report a vulnerability](https://github.com/alangmeier/shady-16/security/advisories/new).
+        Please don't paste access tokens, API keys or Immich credentials anywhere in this form.
+  - type: input
+    id: version
+    attributes:
+      label: Shady 16 version
+      description: The `version` and `commit` from `/api/health`, or the image tag you run.
+      placeholder: "0.1.0, commit 1a2b3c4"
+    validations:
+      required: true
+  - type: dropdown
+    id: install
+    attributes:
+      label: How do you run Shady 16?
+      options:
+        - Docker image
+        - Built from source
+        - Other (say below)
+    validations:
+      required: true
+  - type: dropdown
+    id: library
+    attributes:
+      label: Library
+      multiple: true
+      options:
+        - Folder
+        - Immich
+        - Not related to a library
+    validations:
+      required: true
+  - type: input
+    id: client
+    attributes:
+      label: Client
+      description: Browser and operating system you open Shady 16 in.
+      placeholder: "Firefox 140 on Windows 11, Safari on iPhone"
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open a photo
+        2. Move Exposure to +2
+        3. ...
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What you expected
+    validations:
+      required: true
+  - type: textarea
+    id: actual
+    attributes:
+      label: What happened instead
+      description: Error messages, screenshots and server logs help. Remove tokens and private paths first.
+    validations:
+      required: true
+  - type: textarea
+    id: photo
+    attributes:
+      label: Photo or RAW format
+      description: If it happens with specific files, name the camera and format (for example Sony ARW, Fujifilm RAF). Attach a sample only if you're happy for it to be public.

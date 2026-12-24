@@ -1,0 +1,159 @@
+//! Edit sidecars: one small JSON file per edited photo, in Shady 16's data directory.
+//!
+//! Layout: `<data_dir>/edits/<library-id>/<sha256(asset-id)>.json`. Hashing keeps file names
+//! short and filesystem-safe for any asset id; the id itself is stored inside the file.
+
+use std::path::{Path, PathBuf};
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+
+use crate::error::{AppError, AppResult};
+use crate::recipe_dto::RecipeDto;
+
+pub const FORMAT: &str = "shady-edit";
+pub const VERSION: u32 = 1;
+
+/// The on-disk sidecar. See docs/edit-format.md.
+#[derive(Debug, Serialize, Deserialize)]
+pub struct EditFile {
+    pub format: String,
+    pub version: u32,
+    pub library: String,
+    pub asset: String,
+    /// Original file name, for humans reading the sidecar.
+    pub name: String,
+    /// Unix seconds.
+    pub updated_at: u64,
+    pub recipe: RecipeDto,
+}
+
+pub struct EditStore {
+    root: PathBuf,
+}
+
+impl EditStore {
+    pub fn new(data_dir: &Path) -> Self {
+        Self {
+            root: data_dir.join("edits"),
+        }
+    }
+
+    pub async fn get(&self, library: &str, asset: &str) -> AppResult<Option<EditFile>> {
+        let path = self.path(library, asset);
+        let text = match tokio::fs::read_to_string(&path).await {
+            Ok(text) => text,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.into()),
+        };
+        let file: EditFile = serde_json::from_str(&text)
+            .map_err(|e| anyhow::anyhow!("corrupt edit file {}: {e}", path.display()))?;
+        if file.format != FORMAT || file.version > VERSION {
+            return Err(AppError::BadRequest(format!(
+                "edit file {} has format {} v{}; this Shady 16 reads {FORMAT} up to v{VERSION}",
+                path.display(),
+                file.format,
+                file.version
+            )));
+        }
+        Ok(Some(file))
+    }
+
+    pub async fn exists(&self, library: &str, asset: &str) -> bool {
+        tokio::fs::try_exists(self.path(library, asset))
+            .await
+            .unwrap_or(false)
+    }
+
+    /// Saves atomically (write to a temp file, then rename), so a crash never leaves half a file.
+    pub async fn put(
+        &self,
+        library: &str,
+        asset: &str,
+        name: &str,
+        recipe: &RecipeDto,
+    ) -> AppResult<EditFile> {
+        let file = EditFile {
+            format: FORMAT.into(),
+            version: VERSION,
+            library: library.into(),
+            asset: asset.into(),
+            name: name.into(),
+            updated_at: SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .map_or(0, |d| d.as_secs()),
+            recipe: recipe.sanitized(),
+        };
+        let path = self.path(library, asset);
+        let dir = path.parent().expect("edit path has a parent");
+        tokio::fs::create_dir_all(dir).await?;
+        let tmp = path.with_extension("json.tmp");
+        let json = serde_json::to_vec_pretty(&file).map_err(anyhow::Error::from)?;
+        tokio::fs::write(&tmp, json).await?;
+        tokio::fs::rename(&tmp, &path).await?;
+        Ok(file)
+    }
+
+    pub async fn delete(&self, library: &str, asset: &str) -> AppResult<()> {
+        match tokio::fs::remove_file(self.path(library, asset)).await {
+            Ok(()) => Ok(()),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(e.into()),
+        }
+    }
+
+    fn path(&self, library: &str, asset: &str) -> PathBuf {
+        self.root
+            .join(library)
+            .join(format!("{}.json", hex_sha256(asset)))
+    }
+}
+
+pub fn hex_sha256(s: &str) -> String {
+    Sha256::digest(s.as_bytes())
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[tokio::test]
+    async fn saves_loads_and_deletes() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = EditStore::new(dir.path());
+        assert!(store.get("lib", "a/b.jpg").await.unwrap().is_none());
+
+        let mut recipe = RecipeDto::default();
+        recipe.light.exposure = 9.0;
+        store.put("lib", "a/b.jpg", "b.jpg", &recipe).await.unwrap();
+
+        let loaded = store.get("lib", "a/b.jpg").await.unwrap().unwrap();
+        assert_eq!(loaded.asset, "a/b.jpg");
+        assert_eq!(loaded.recipe.light.exposure, 5.0, "stored sanitized");
+        assert!(store.exists("lib", "a/b.jpg").await);
+
+        store.delete("lib", "a/b.jpg").await.unwrap();
+        assert!(store.get("lib", "a/b.jpg").await.unwrap().is_none());
+        store.delete("lib", "a/b.jpg").await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn refuses_files_from_a_newer_format() {
+        let dir = tempfile::tempdir().unwrap();
+        let store = EditStore::new(dir.path());
+        store
+            .put("lib", "x", "x.jpg", &RecipeDto::default())
+            .await
+            .unwrap();
+        let path = store.path("lib", "x");
+        let text = std::fs::read_to_string(&path)
+            .unwrap()
+            .replace("\"version\": 1", "\"version\": 99");
+        std::fs::write(&path, text).unwrap();
+        assert!(store.get("lib", "x").await.is_err());
+    }
+}

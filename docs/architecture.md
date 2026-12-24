@@ -1,0 +1,50 @@
+# Architecture
+
+```
+ Browser / Android / iOS            Shady 16 server (Rust, one binary)         Libraries (read-only)
+┌──────────────────────┐   HTTP   ┌──────────────────────────────────┐       ┌───────────────────┐
+│ Flutter app  (app/)  │ ───────► │ api.rs     REST under /api       │ ────► │ Folder on disk    │
+│  library grid        │          │ library/   adapters              │ ────► │ Immich (REST API) │
+│  editor + sliders    │ ◄─────── │ store.rs   edit sidecars (JSON)  │       └───────────────────┘
+│  sends recipes,      │  JPEG    │ state.rs   caches, thumbnails    │
+│  shows previews      │          │ imaging.rs decode / encode       │       ┌───────────────────┐
+└──────────────────────┘          │      │                           │ ────► │ data_dir/edits    │
+                                  │      ▼                           │       │ data_dir/thumbs   │
+                                  │ shady-core (core/): pipeline     │       └───────────────────┘
+                                  └──────────────────────────────────┘
+```
+
+## Components
+
+**`core/` (shady-core):** the image pipeline. It takes an image plus a `Recipe` and returns a new image. It is pure Rust with **no dependencies** and no I/O, so it can be unit-tested exhaustively and later compiled to WebAssembly for in-browser previews. It works in linear-light RGB `f32`.
+
+**`server/` (shady-server, binary `shady`):** everything with side effects. It reads photos through library adapters, decodes them (EXIF orientation applied; camera RAW via `rawler`, demosaiced with the camera's white balance and color matrix into linear sRGB), runs the core, encodes results, stores edits and serves the web app.
+
+**`app/`:** one Flutter codebase for the web, Android and iOS. It never processes pixels; it edits a recipe and displays what the server renders.
+
+## Key decisions
+
+- **Non-destructive by construction.** Adapters expose read-only operations, so no code path can write to a library. Edits are sidecars in `data_dir`, and exports are downloads.
+- **Rendering on the server.** Phones and browsers never handle full-size files, and the pipeline exists once. The cost is a round trip per preview. The server keeps a downscaled *working copy* (default 2560 px) of the last few photos in memory, so a slider change only re-renders that copy (about 0.3 s). Client-side WebAssembly previews are the planned improvement.
+- **Latest-wins previews.** The app keeps at most one preview request in flight and always sends the newest recipe next. Slow servers degrade to fewer frames, never a backlog.
+- **Stable edit format.** The JSON schema ([edit-format.md](edit-format.md)) is mirrored by DTOs in `server/src/recipe_dto.rs`, separate from the core's types, so the core can change freely.
+- **Adapters are an enum, not plugins.** Adding a library means one module in `server/src/library/` and one match arm per method.
+
+## Pipeline
+
+Applied in this order (`core/src/pipeline.rs`):
+
+1. **Geometry:** quarter turns and flips (exact), straighten (bilinear, auto-cropped to the largest same-aspect rectangle), crop.
+2. **Light:** exposure scales linear light. Whites/blacks, contrast, shadows and highlights form one monotonic tone curve on perceptual luminance; pixels are scaled by the luminance ratio, so hue is kept.
+3. **Color:** white balance gains normalized to keep grey's luminance, then saturation and vibrance (vibrance favors muted colors).
+4. **Detail:** unsharp mask on perceptual luminance (no color fringes). The radius scales with preview size so previews match exports.
+
+Previews downscale the source *before* the pipeline, sized so the cropped result still fills the requested preview.
+
+## Limits (v0.1)
+
+- EXIF and other metadata are not copied into exports.
+- Rendering is single-threaded per request; requests run in parallel, up to 4.
+- 8 bits per channel in and out; 16-bit sources are reduced to 8 bits on decode. RAW files keep 16-bit linear precision, but highlights above the sensor's white point are clipped.
+- The web app loads its drawing engine and font from the Shady 16 server, never from Google's, and the `Content-Security-Policy` enforces it. The font covers Latin, Greek and Cyrillic; other scripts and emoji in file names show as boxes in the browser.
+- RAW files are decoded in full for folder-library thumbnails (cached on disk afterwards), so the first grid view of a RAW folder is slow.

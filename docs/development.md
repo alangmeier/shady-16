@@ -38,7 +38,7 @@ Every change lands through a pull request: branch from `main`, open a pull reque
 
 On `v*` tags it also publishes versioned images and a GitHub Release with the web app; see [Releases](#releases).
 
-On pushes to `main`, the image is published to the GitHub Container Registry as `ghcr.io/alangmeier/shady-16`, tagged `main` and `sha-<short commit>`. The full commit is built in and reported by `/api/health`. Deployments pull this image instead of building it (`compose.yaml`); to run a local build, add `compose.build.yaml` (see [Docker notes](configuration.md#docker-notes)). The package is private while the repository is; pull it with a token that has `read:packages`.
+On pushes to `main`, the image is published to the GitHub Container Registry as `ghcr.io/alangmeier/shady-16`, tagged `main` and `sha-<short commit>`. The full commit is built in and reported by `/api/health`. Deployments pull this image instead of building it (`compose.yaml`); to run a local build, add `compose.build.yaml` (see [Docker notes](configuration.md#docker-notes)). The package is public, so pulling it needs no sign-in.
 
 Workflows get read-only rights unless a job asks for more. Actions are pinned to a commit and base images to a digest, with the version next to it, because a tag can be moved to other code.
 

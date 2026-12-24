@@ -99,10 +99,11 @@ When more than 256 requests wait for their turn, further ones get a `503` and ca
 ## Docker notes
 
 - `compose.yaml` runs `ghcr.io/alangmeier/shady-16:${SHADY_VERSION:-latest}`; the copy attached to a release defaults to that release. Set `SHADY_VERSION` in the shell or a `.env` next to the file: `0.1.0` pins a release, `0.1` follows its patches, `main` tracks the latest build of `main`.
-- The image is private while the repository is: run `docker login ghcr.io` first, with a token that has `read:packages`.
 - `compose.build.yaml` builds the image from a checkout instead: `docker compose -f compose.yaml -f compose.build.yaml up -d --build`. It is tagged `shady-16:local`, never as the GHCR image.
 - The container runs as uid `10001`. The named volume in `compose.yaml` handles this. If you bind-mount a host folder to `/data`, run `chown 10001 <folder>` first.
 - Mount photos read-only (`:ro`).
+- **Podman:** install `podman-compose` and use it in place of `docker compose`; the same `compose.yaml` works.
+- **SELinux** (Fedora, RHEL): the container can't read a photos folder that isn't labelled for it, so the library stays empty. Mount it with `:ro,z`, for example `./photos:/photos:ro,z`. This changes the SELinux label of the files in that folder, so don't use it on a whole home directory.
 
 ## Verify a release
 

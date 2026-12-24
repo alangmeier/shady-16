@@ -29,6 +29,8 @@ mkdir -p photos            # or point the volume in compose.yaml at your photos
 docker compose up -d
 ```
 
+With Podman or on a system with SELinux (Fedora, RHEL), see the [Docker notes](docs/configuration.md#docker-notes) first.
+
 Open <http://localhost:8080>. Configuration lives in `compose.yaml`; for Immich or several libraries, mount a `shady.toml` (see [configuration](docs/configuration.md)).
 
 The downloaded `compose.yaml` is pinned to its release. Set `SHADY_VERSION` (for example in a `.env` next to it) to choose another, such as `0.1` to follow patches. Upgrade with `docker compose pull && docker compose up -d`. To build the image from a checkout instead, use `docker compose -f compose.yaml -f compose.build.yaml up -d --build`.

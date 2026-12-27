@@ -96,9 +96,10 @@ class ShadyApi {
   }
 
   /// Image URL with the token in the query, because image widgets cannot always send headers.
-  String thumbnailUrl(String library, String asset) => _uri(
+  /// Shows the original, or the saved edit when given its version as [edit].
+  String thumbnailUrl(String library, String asset, {String? edit}) => _uri(
         '${_asset(library, asset)}/thumbnail',
-        {if (token.isNotEmpty) 'token': token},
+        {if (edit != null) 'edit': edit, if (token.isNotEmpty) 'token': token},
       ).toString();
 
   Future<Recipe> getEdit(String library, String asset) async {
@@ -107,13 +108,20 @@ class ShadyApi {
         (json as Map<String, dynamic>)['recipe'] as Map<String, dynamic>);
   }
 
-  Future<void> saveEdit(
+  /// Returns the version of the saved edit, or null if the server doesn't send one.
+  Future<String?> saveEdit(
       String library, String asset, String name, Recipe recipe) async {
-    await _send(() => _client.put(
+    final response = await _send(() => _client.put(
           _uri('${_asset(library, asset)}/edit'),
           headers: _headers,
           body: jsonEncode({'recipe': recipe.toJson(), 'name': name}),
         ));
+    try {
+      final json = jsonDecode(response.body);
+      return json is Map<String, dynamic> ? json['edit_version'] as String? : null;
+    } on FormatException {
+      return null; // The edit is saved either way.
+    }
   }
 
   Future<void> deleteEdit(String library, String asset) async {

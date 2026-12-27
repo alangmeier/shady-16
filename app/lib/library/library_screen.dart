@@ -6,6 +6,7 @@ import '../api/shady_api.dart';
 import '../brand_mark.dart';
 import '../editor/editor_screen.dart';
 import '../models/library.dart';
+import 'edited_thumbnail.dart';
 
 /// Grid of photos in one library, with a picker when several libraries are configured.
 class LibraryScreen extends StatefulWidget {
@@ -31,6 +32,8 @@ class _LibraryScreenState extends State<LibraryScreen> {
 
   /// Bumped on every library switch so late responses for the old one are ignored.
   int _generation = 0;
+
+  final _editedThumbnails = ThumbnailQueue();
 
   @override
   void initState() {
@@ -98,9 +101,13 @@ class _LibraryScreenState extends State<LibraryScreen> {
         api: widget.api,
         library: library.id,
         asset: asset,
-        onClosed: (recipe) {
-          if (!mounted || index >= _assets.length || _assets[index].id != asset.id) return;
-          setState(() => _assets[index] = asset.copyWith(edited: !recipe.isIdentity));
+        onClosed: (saved) {
+          // The save may finish after a refresh or a switch to another library.
+          if (!mounted || _library != library) return;
+          final i = _assets.indexWhere((a) => a.id == asset.id);
+          if (i < 0) return;
+          setState(() => _assets[i] =
+              _assets[i].withEdit(edited: saved.edited, version: saved.version));
         },
       ),
     )));
@@ -175,8 +182,14 @@ class _LibraryScreenState extends State<LibraryScreen> {
           WidgetsBinding.instance.addPostFrameCallback((_) => unawaited(_loadMore()));
         }
         final asset = _assets[index];
+        final version = asset.editVersion;
         return _Thumbnail(
+          key: ValueKey(asset.id),
           url: widget.api.thumbnailUrl(_library!.id, asset.id),
+          editedUrl: version == null
+              ? null
+              : widget.api.thumbnailUrl(_library!.id, asset.id, edit: version),
+          queue: _editedThumbnails,
           asset: asset,
           onTap: () => _open(index),
         );
@@ -186,9 +199,18 @@ class _LibraryScreenState extends State<LibraryScreen> {
 }
 
 class _Thumbnail extends StatelessWidget {
-  const _Thumbnail({required this.url, required this.asset, required this.onTap});
+  const _Thumbnail({
+    super.key,
+    required this.url,
+    required this.editedUrl,
+    required this.queue,
+    required this.asset,
+    required this.onTap,
+  });
 
   final String url;
+  final String? editedUrl;
+  final ThumbnailQueue queue;
   final Asset asset;
   final VoidCallback onTap;
 
@@ -207,11 +229,12 @@ class _Thumbnail extends StatelessWidget {
             Image.network(
               url,
               fit: BoxFit.cover,
-              cacheWidth: 360,
+              cacheWidth: thumbnailCacheWidth,
               excludeFromSemantics: true,
               errorBuilder: (_, __, ___) =>
                   Icon(Icons.broken_image_outlined, color: scheme.onSurfaceVariant),
             ),
+            EditedThumbnail(url: editedUrl, queue: queue),
             if (asset.edited)
               Positioned(
                 top: 6,

@@ -6,7 +6,6 @@ import 'package:flutter/services.dart';
 
 import '../api/shady_api.dart';
 import '../models/library.dart';
-import '../models/recipe.dart';
 import 'adjustment_panels.dart';
 import 'crop_overlay.dart';
 import 'editor_controller.dart';
@@ -28,8 +27,9 @@ class EditorScreen extends StatefulWidget {
   final String library;
   final Asset asset;
 
-  /// Called with the final recipe when the editor closes (to update "edited" badges).
-  final ValueChanged<Recipe> onClosed;
+  /// Called after the editor closed and its last save finished, if anything was saved
+  /// (to update the library's badge and thumbnail).
+  final ValueChanged<SavedEdit> onClosed;
 
   @override
   State<EditorScreen> createState() => _EditorScreenState();
@@ -41,6 +41,7 @@ class _EditorScreenState extends State<EditorScreen> {
     library: widget.library,
     asset: widget.asset,
   );
+  SavedEdit? _reported;
 
   @override
   void initState() {
@@ -51,18 +52,26 @@ class _EditorScreenState extends State<EditorScreen> {
   @override
   void dispose() {
     // Safety net; normally already flushed when the route was popped.
-    unawaited(_controller.flush());
+    unawaited(_saveAndReport());
     _controller.dispose();
     super.dispose();
+  }
+
+  /// Usually finishes after the editor is gone, so it must not touch the context.
+  Future<void> _saveAndReport() async {
+    final onClosed = widget.onClosed;
+    await _controller.flush();
+    final saved = _controller.lastSave;
+    if (saved == null || saved == _reported) return;
+    _reported = saved;
+    onClosed(saved);
   }
 
   @override
   Widget build(BuildContext context) {
     return PopScope(
       onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) return;
-        unawaited(_controller.flush());
-        widget.onClosed(_controller.recipe);
+        if (didPop) unawaited(_saveAndReport());
       },
       child: _shortcuts(context),
     );

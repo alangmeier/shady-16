@@ -58,7 +58,7 @@ url = "http://immich-server:2283"
 api_key_env = "IMMICH_API_KEY"   # or: api_key = "..."
 ```
 
-Create the key in Immich under *Account Settings → API Keys*. It needs permission to read assets and to search. Shady 16 lists your images newest first and uses Immich's thumbnails.
+Create the key in Immich under *Account Settings → API Keys*. It needs permission to read assets and to search. Shady 16 lists your images newest first and uses Immich's thumbnails for photos without an edit.
 
 RAW originals are decoded by Shady 16 at full resolution. Originals Shady 16 cannot decode, such as HEIC or a RAW from an unsupported camera, are edited from Immich's full-size JPEG rendition (or its preview if the full-size one is disabled). Exports from those are limited to that rendition's resolution.
 

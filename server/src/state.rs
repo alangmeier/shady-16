@@ -3,7 +3,7 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use shady_core::{resize_to_fit, Image};
+use shady_core::{render, resize_to_fit, Image, Recipe, RenderOptions};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::auth::Access;
@@ -11,7 +11,7 @@ use crate::config::Config;
 use crate::error::{AppError, AppResult};
 use crate::imaging::{self, DecodeError, Format};
 use crate::library::{Blob, Library};
-use crate::store::EditStore;
+use crate::store::{EditFile, EditStore};
 use crate::thumbs::ThumbCache;
 
 /// Decoded working copies kept in memory for fast previews.
@@ -116,8 +116,7 @@ impl AppState {
 
     /// A downscaled copy of the photo for previews, cached in memory.
     pub async fn working_copy(&self, library: &Library, asset: &str) -> AppResult<Arc<Image>> {
-        let key = library.version(asset).await?;
-        let key = format!("{}/{key}", library.id());
+        let key = source_key(library, &library.version(asset).await?);
         if let Some(img) = self.cached_source(&key) {
             return Ok(img);
         }
@@ -149,27 +148,53 @@ impl AppState {
         self.with_original_in(slot, library, asset, work).await
     }
 
-    /// A JPEG thumbnail of the original. Uses the library's own thumbnails when it has them,
-    /// otherwise renders one and caches it on disk.
-    pub async fn thumbnail(&self, library: &Library, asset: &str) -> AppResult<Blob> {
-        if let Some(blob) = library.thumbnail(asset).await? {
-            return Ok(blob);
+    /// A thumbnail of the original, or of the photo with `edit` applied. Uses the library's own
+    /// thumbnail of the original when there is one, otherwise renders one and caches it on disk.
+    pub async fn thumbnail(
+        &self,
+        library: &Library,
+        asset: &str,
+        edit: Option<&EditFile>,
+    ) -> AppResult<Blob> {
+        if edit.is_none() {
+            if let Some(blob) = library.thumbnail(asset).await? {
+                return Ok(blob);
+            }
         }
         let version = library.version(asset).await?;
-        if let Some(bytes) = self.thumbs.get(library.id(), &version).await {
+        let key = match edit {
+            // Asset ids have no spaces, so this is never the key of an original.
+            Some(edit) => format!("edit {} {version}", edit.edit_version()),
+            None => version.clone(),
+        };
+        if let Some(bytes) = self.thumbs.get(library.id(), &key).await {
             return Ok(jpeg(bytes));
         }
 
         let slot = self.slots.take().await?;
         // Another request may have made it in the meantime.
-        if let Some(bytes) = self.thumbs.get(library.id(), &version).await {
+        if let Some(bytes) = self.thumbs.get(library.id(), &key).await {
             return Ok(jpeg(bytes));
         }
-        let shrink =
-            |full: Image| imaging::encode(&resize_to_fit(&full, THUMBNAIL_SIZE), Format::Jpeg, 80);
-        let (bytes, _) = self.with_original_in(slot, library, asset, shrink).await?;
-        let bytes = bytes?;
-        self.thumbs.put(library.id(), &version, &bytes).await;
+        let recipe = edit.map(|e| Recipe::from(&e.recipe));
+        // Right after editing, the working copy is still there and saves decoding the original.
+        let working = edit.and_then(|_| self.cached_source(&source_key(library, &version)));
+        let make = move |source: &Image| {
+            let max_size = Some(THUMBNAIL_SIZE);
+            let small = match recipe {
+                Some(recipe) => render(source, &recipe, &RenderOptions { max_size }),
+                None => resize_to_fit(source, THUMBNAIL_SIZE),
+            };
+            imaging::encode(&small, Format::Jpeg, 80)
+        };
+        let bytes = match working {
+            Some(working) => slot.run(move || make(&working)).await?.1?,
+            None => {
+                let work = move |full: Image| make(&full);
+                self.with_original_in(slot, library, asset, work).await?.0?
+            }
+        };
+        self.thumbs.put(library.id(), &key, &bytes).await;
         Ok(jpeg(bytes))
     }
 
@@ -222,6 +247,11 @@ impl AppState {
     }
 }
 
+/// Names a photo's working copy in memory.
+fn source_key(library: &Library, version: &str) -> String {
+    format!("{}/{version}", library.id())
+}
+
 fn jpeg(bytes: Vec<u8>) -> Blob {
     Blob {
         bytes,
@@ -233,6 +263,7 @@ fn jpeg(bytes: Vec<u8>) -> Blob {
 mod tests {
     use super::*;
     use crate::config::{LibraryConfig, ServerConfig};
+    use crate::recipe_dto::RecipeDto;
 
     /// A state with one folder library, `p`, holding `a.png` of 1500 x 1000 pixels.
     fn state(server: ServerConfig) -> (tempfile::TempDir, AppState) {
@@ -299,10 +330,45 @@ mod tests {
         let (dir, state) = state(ServerConfig::default());
         let library = state.library("p").unwrap();
         let id = first_id(library).await;
-        let first = state.thumbnail(library, &id).await.unwrap();
+        let first = state.thumbnail(library, &id, None).await.unwrap();
         std::fs::remove_dir_all(dir.path().join("data/thumbnails")).unwrap();
-        let second = state.thumbnail(library, &id).await.unwrap();
+        let second = state.thumbnail(library, &id, None).await.unwrap();
         assert_eq!(first.bytes, second.bytes);
+    }
+
+    #[tokio::test]
+    async fn an_edited_thumbnail_needs_the_original_only_once() {
+        let (dir, state) = state(ServerConfig::default());
+        let library = state.library("p").unwrap();
+        let id = first_id(library).await;
+        let mut recipe = RecipeDto::default();
+        recipe.geometry.quarter_turns = 1;
+        let edit = state.store.put("p", &id, "a.png", &recipe).await.unwrap();
+        let thumbnail = || state.thumbnail(library, &id, Some(&edit));
+
+        let first = thumbnail().await.unwrap();
+        assert!(state.sources.lock().unwrap().is_empty());
+        state.working_copy(library, &id).await.unwrap();
+
+        // From here on the original can't be decoded, but looks unchanged.
+        let photo = dir.path().join("a.png");
+        let meta = std::fs::metadata(&photo).unwrap();
+        std::fs::write(&photo, vec![0; meta.len() as usize]).unwrap();
+        let file = std::fs::File::options().write(true).open(&photo).unwrap();
+        file.set_modified(meta.modified().unwrap()).unwrap();
+
+        let from_disk = thumbnail().await.unwrap();
+        assert_eq!(from_disk.bytes, first.bytes);
+
+        let thumbnails = dir.path().join("data/thumbnails");
+        std::fs::remove_dir_all(&thumbnails).unwrap();
+        let from_working_copy = thumbnail().await.unwrap();
+        let img = imaging::decode(&from_working_copy.bytes, 1).unwrap();
+        assert_eq!((img.width(), img.height()), (341, 512));
+
+        std::fs::remove_dir_all(&thumbnails).unwrap();
+        state.sources.lock().unwrap().clear();
+        assert!(thumbnail().await.is_err());
     }
 
     #[tokio::test]
@@ -314,7 +380,7 @@ mod tests {
         let library = state.library("p").unwrap();
         let id = first_id(library).await;
         let errors = [
-            state.thumbnail(library, &id).await.err(),
+            state.thumbnail(library, &id, None).await.err(),
             state.working_copy(library, &id).await.err(),
             state.with_original(library, &id, drop).await.err(),
         ];

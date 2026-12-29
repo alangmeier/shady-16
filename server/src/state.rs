@@ -12,7 +12,7 @@ use crate::error::{AppError, AppResult};
 use crate::imaging::{self, DecodeError, Format};
 use crate::library::{Blob, Library};
 use crate::store::{EditFile, EditStore};
-use crate::thumbs::ThumbCache;
+use crate::thumbs::{ThumbCache, ThumbKey};
 
 /// Decoded working copies kept in memory for fast previews.
 const SOURCE_CACHE_ENTRIES: usize = 4;
@@ -163,17 +163,19 @@ impl AppState {
         }
         let version = library.version(asset).await?;
         let key = match edit {
-            // Asset ids have no spaces, so this is never the key of an original.
-            Some(edit) => format!("edit {} {version}", edit.edit_version()),
-            None => version.clone(),
+            Some(edit) => {
+                let version = format!("{} {version}", edit.edit_version());
+                ThumbKey::edited(library.id(), asset, &version)
+            }
+            None => ThumbKey::original(library.id(), &version),
         };
-        if let Some(bytes) = self.thumbs.get(library.id(), &key).await {
+        if let Some(bytes) = self.thumbs.get(&key).await {
             return Ok(jpeg(bytes));
         }
 
         let slot = self.slots.take().await?;
         // Another request may have made it in the meantime.
-        if let Some(bytes) = self.thumbs.get(library.id(), &key).await {
+        if let Some(bytes) = self.thumbs.get(&key).await {
             return Ok(jpeg(bytes));
         }
         let recipe = edit.map(|e| Recipe::from(&e.recipe));
@@ -194,7 +196,7 @@ impl AppState {
                 self.with_original_in(slot, library, asset, work).await?.0?
             }
         };
-        self.thumbs.put(library.id(), &key, &bytes).await;
+        self.thumbs.put(&key, &bytes).await;
         Ok(jpeg(bytes))
     }
 

@@ -288,6 +288,7 @@ async fn delete_edit(
 ) -> AppResult<StatusCode> {
     let (_, asset) = state.photo(&library, &asset)?;
     state.store.delete(&library, &asset).await?;
+    state.thumbs.remove_edited(&library, &asset).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -652,7 +653,7 @@ mod tests {
     #[tokio::test]
     async fn the_edited_thumbnail_shows_the_saved_edit() {
         const KEEP: &str = "private, max-age=86400";
-        let (_dir, app) = one_photo();
+        let (dir, app) = one_photo();
         let get = |query: String| {
             let app = app.clone();
             async move { call(&app, Method::GET, &format!("{THUMBNAIL}{query}"), "").await }
@@ -681,7 +682,10 @@ mod tests {
         assert_eq!(get("?edit=old".into()).await, ("no-store".into(), edited));
         assert_eq!(get(String::new()).await, (KEEP.into(), original.clone()));
 
+        let files = || std::fs::read_dir(dir.path().join("data/thumbnails/p")).unwrap();
+        assert_eq!(files().count(), 2);
         call(&app, Method::DELETE, EDIT, "").await;
+        assert_eq!(files().count(), 1);
         assert_eq!(get(current).await, ("no-store".into(), original));
     }
 

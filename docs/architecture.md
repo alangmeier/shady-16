@@ -25,7 +25,7 @@
 ## Key decisions
 
 - **Non-destructive by construction.** Adapters expose read-only operations, so no code path can write to a library. Edits are sidecars in `data_dir`, and exports are downloads.
-- **Rendering on the server.** Phones and browsers never handle full-size files, and the pipeline exists once. The cost is a round trip per preview. The server keeps a downscaled *working copy* (default 2560 px) of the last few photos in memory, so a slider change only re-renders that copy (about 0.3 s). Client-side WebAssembly previews are the planned improvement.
+- **Rendering on the server.** Phones and browsers never handle full-size files, and the pipeline exists once. The cost is a round trip per preview. The server keeps a downscaled *working copy* (default 2560 px) of the last few photos in memory, so a slider change only re-renders that copy (about 0.04 s for a 1600 px preview on four CPU cores, 0.12 s on one). Client-side WebAssembly previews are the planned improvement.
 - **Latest-wins previews.** The app keeps at most one preview request in flight and always sends the newest recipe next. Slow servers degrade to fewer frames, never a backlog.
 - **Stable edit format.** The JSON schema ([edit-format.md](edit-format.md)) is mirrored by DTOs in `server/src/recipe_dto.rs`, separate from the core's types, so the core can change freely.
 - **Adapters are an enum, not plugins.** Adding a library means one module in `server/src/library/` and one match arm per method.
@@ -41,10 +41,13 @@ Applied in this order (`core/src/pipeline.rs`):
 
 Previews downscale the source *before* the pipeline, sized so the cropped result still fills the requested preview.
 
+Every step splits the image into bands of rows and works on them with several threads (`core/src/parallel.rs`), one per CPU core unless [`render_threads`](configuration.md#server) says otherwise. Small images use fewer. Each pixel is computed the same way whatever the number of threads, so the result is identical to the last bit.
+
 ## Limits (v0.1)
 
 - EXIF and other metadata are not copied into exports.
-- Rendering is single-threaded per request; requests run in parallel, up to 4.
+- Up to 4 requests are decoded or rendered at the same time, and each render uses several threads. When all 4 are busy, they share the CPU cores and each one takes longer.
+- Decoding and encoding files use one thread per request, except where a RAW decoder brings its own.
 - 8 bits per channel in and out; 16-bit sources are reduced to 8 bits on decode. RAW files keep 16-bit linear precision, but highlights above the sensor's white point are clipped.
 - The web app loads its drawing engine and font from the Shady 16 server, never from Google's, and the `Content-Security-Policy` enforces it. The font covers Latin, Greek and Cyrillic; other scripts and emoji in file names show as boxes in the browser.
 - RAW files are decoded in full for folder-library thumbnails (cached on disk afterwards), so the first grid view of a RAW folder is slow.

@@ -1,27 +1,31 @@
 //! Colour adjustments: white balance (temperature and tint), vibrance and saturation.
 
 use crate::image::{luminance, Image};
+use crate::parallel::for_each_band;
 use crate::recipe::Color;
 
-pub(crate) fn apply(img: &mut Image, color: &Color) {
+pub(crate) fn apply(img: &mut Image, color: &Color, threads: usize) {
     let gains = white_balance_gains(color.temperature, color.tint);
     let saturation = 1.0 + color.saturation / 100.0;
     let vibrance = color.vibrance / 100.0;
     let adjust_saturation = saturation != 1.0 || vibrance != 0.0;
 
-    for p in img.pixels_mut() {
-        let mut q = [p[0] * gains[0], p[1] * gains[1], p[2] * gains[2]];
-        if adjust_saturation {
-            let lum = luminance(q);
-            let max = q[0].max(q[1]).max(q[2]);
-            let min = q[0].min(q[1]).min(q[2]);
-            // Current saturation in 0..=1; vibrance acts mostly on muted colours.
-            let current = if max > 1e-6 { (max - min) / max } else { 0.0 };
-            let factor = (saturation * (1.0 + vibrance * (1.0 - current))).max(0.0);
-            q = q.map(|c| (lum + (c - lum) * factor).max(0.0));
+    let width = img.width() as usize;
+    for_each_band(img.pixels_mut(), width, threads, |_, band| {
+        for p in band {
+            let mut q = [p[0] * gains[0], p[1] * gains[1], p[2] * gains[2]];
+            if adjust_saturation {
+                let lum = luminance(q);
+                let max = q[0].max(q[1]).max(q[2]);
+                let min = q[0].min(q[1]).min(q[2]);
+                // Current saturation in 0..=1; vibrance acts mostly on muted colours.
+                let current = if max > 1e-6 { (max - min) / max } else { 0.0 };
+                let factor = (saturation * (1.0 + vibrance * (1.0 - current))).max(0.0);
+                q = q.map(|c| (lum + (c - lum) * factor).max(0.0));
+            }
+            *p = q;
         }
-        *p = q;
-    }
+    });
 }
 
 /// Per-channel gains for relative white balance, normalized so neutral grey keeps its luminance.
@@ -39,7 +43,7 @@ mod tests {
 
     fn apply_to(p: [f32; 3], color: &Color) -> [f32; 3] {
         let mut img = Image::filled(1, 1, p);
-        apply(&mut img, color);
+        apply(&mut img, color, 1);
         img.pixels()[0]
     }
 

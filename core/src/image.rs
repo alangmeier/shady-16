@@ -1,5 +1,7 @@
 use std::sync::OnceLock;
 
+use crate::parallel::for_each_band;
+
 /// A linear-light RGB image. Values are nominally in `0.0..=1.0` but may exceed it mid-pipeline.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Image {
@@ -72,6 +74,48 @@ impl Image {
 
     pub fn pixels(&self) -> &[[f32; 3]] {
         &self.pixels
+    }
+
+    /// Creates an image from `f(y, row)`, which sets every pixel of row `y`.
+    pub(crate) fn from_rows(
+        width: u32,
+        height: u32,
+        threads: usize,
+        f: impl Fn(u32, &mut [[f32; 3]]) + Sync,
+    ) -> Self {
+        let row_len = width as usize;
+        let len = row_len * height as usize;
+        if threads <= 1 {
+            // Threads need the whole buffer up front. One alone is faster without zeroing it first.
+            let mut pixels = Vec::with_capacity(len);
+            let mut row = vec![[0.0; 3]; row_len];
+            for y in 0..height {
+                f(y, &mut row);
+                pixels.extend_from_slice(&row);
+            }
+            return Self::new(width, height, pixels);
+        }
+        let mut pixels = vec![[0.0; 3]; len];
+        for_each_band(&mut pixels, row_len, threads, |first_row, band| {
+            for (y, row) in (first_row as u32..).zip(band.chunks_exact_mut(row_len)) {
+                f(y, row);
+            }
+        });
+        Self::new(width, height, pixels)
+    }
+
+    /// Same as `clone`, on several threads.
+    pub(crate) fn copy(&self, threads: usize) -> Self {
+        if threads <= 1 {
+            return self.clone();
+        }
+        let mut pixels = vec![[0.0; 3]; self.pixels.len()];
+        let row_len = self.width as usize;
+        for_each_band(&mut pixels, row_len, threads, |first_row, band| {
+            let start = first_row * row_len;
+            band.copy_from_slice(&self.pixels[start..start + band.len()]);
+        });
+        Self::new(self.width, self.height, pixels)
     }
 
     pub(crate) fn pixels_mut(&mut self) -> &mut [[f32; 3]] {

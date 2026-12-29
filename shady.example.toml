@@ -9,6 +9,7 @@ auth_token = ""            # shared secret; empty = no auth (or set SHADY_AUTH_T
 allowed_hosts = []         # public host names answered without a token, e.g. ["photos.example.com"]
 preview_source_size = 2560 # longest side of the working copy used for previews
 max_megapixels = 200       # larger photos are refused, to bound memory use
+render_threads = 0         # threads one photo is rendered with; 0 = one per CPU core
 thumbnail_cache_mb = 256   # disk space for all saved thumbnails together; 0 = save none
 cors_origins = []          # extra browser origins, e.g. ["http://localhost:5000"] for flutter run
 

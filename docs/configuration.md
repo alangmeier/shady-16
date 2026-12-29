@@ -13,6 +13,7 @@ Shady 16 reads a TOML file (default `shady.toml`, in Docker `/config/shady.toml`
 | `allowed_hosts` | `[]` | `SHADY_ALLOWED_HOSTS` (comma-separated) | Public host names a server without a token answers to; see [Access](#access). |
 | `preview_source_size` | `2560` | | Longest side of the in-memory working copy used for previews. Higher is sharper when zoomed, but slower. |
 | `max_megapixels` | `200` | | Larger photos are refused. See [Memory](#memory). |
+| `render_threads` | `0` | | How many threads one photo may be rendered with, at most `64`. `0` means one per CPU core. Lower it to keep cores free for other programs; `1` renders on a single core. The result looks the same either way. |
 | `thumbnail_cache_mb` | `256` | | How much disk space all saved thumbnails may take together, in MB. One takes about 50 KB, so the default holds about 5000. When it is full, the ones not looked at for the longest time are deleted, and made again when needed. `0` saves none. |
 | `cors_origins` | `[]` | | Extra browser origins allowed to call the API (only for development). The web app that Shady 16 serves talks only to its own server. |
 

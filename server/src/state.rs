@@ -7,7 +7,7 @@ use shady_core::{resize_to_fit, Image};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::auth::Access;
-use crate::config::Config;
+use crate::config::{Config, MAX_RENDER_THREADS};
 use crate::error::{AppError, AppResult};
 use crate::imaging::{self, DecodeError, Format};
 use crate::library::{Blob, Library};
@@ -25,6 +25,8 @@ pub struct AppState {
     pub store: EditStore,
     pub access: Arc<Access>,
     pub thumbs: ThumbCache,
+    /// Threads one render may use, at least 1.
+    pub render_threads: usize,
     preview_source_size: u32,
     max_megapixels: u32,
     sources: Mutex<VecDeque<(String, Arc<Image>)>>,
@@ -87,16 +89,21 @@ impl AppState {
             .iter()
             .map(Library::from_config)
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4));
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let render_threads = match config.server.render_threads {
+            0 => cores.min(MAX_RENDER_THREADS),
+            n => n,
+        };
         Ok(Self {
             libraries,
             store: EditStore::new(&config.server.data_dir),
             access: Arc::new(Access::from_config(&config.server)),
             thumbs: ThumbCache::new(&config.server.data_dir, config.server.thumbnail_cache_mb),
+            render_threads,
             preview_source_size: config.server.preview_source_size,
             max_megapixels: config.server.max_megapixels,
             sources: Mutex::new(VecDeque::new()),
-            slots: Slots::new(workers, MAX_WAITING),
+            slots: Slots::new(cores.min(4), MAX_WAITING),
         })
     }
 
@@ -126,8 +133,8 @@ impl AppState {
         if let Some(img) = self.cached_source(&key) {
             return Ok(img);
         }
-        let size = self.preview_source_size;
-        let resize = move |full: Image| resize_to_fit(&full, size);
+        let (size, threads) = (self.preview_source_size, self.render_threads);
+        let resize = move |full: Image| resize_to_fit(&full, size, threads);
         let (working, _) = self.with_original_in(slot, library, asset, resize).await?;
         let working = Arc::new(working);
 
@@ -165,8 +172,11 @@ impl AppState {
         if let Some(bytes) = self.thumbs.get(library.id(), &version).await {
             return Ok(jpeg(bytes));
         }
-        let shrink =
-            |full: Image| imaging::encode(&resize_to_fit(&full, THUMBNAIL_SIZE), Format::Jpeg, 80);
+        let threads = self.render_threads;
+        let shrink = move |full: Image| {
+            let small = resize_to_fit(&full, THUMBNAIL_SIZE, threads);
+            imaging::encode(&small, Format::Jpeg, 80)
+        };
         let (bytes, _) = self.with_original_in(slot, library, asset, shrink).await?;
         let bytes = bytes?;
         self.thumbs.put(library.id(), &version, &bytes).await;
@@ -292,6 +302,18 @@ mod tests {
         assert!(is_pending(&mut next).await);
         finish.send(()).unwrap();
         assert!(next.await.is_ok());
+    }
+
+    #[tokio::test]
+    async fn render_threads_default_to_one_per_core() {
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        for (configured, expected) in [(0, cores.min(MAX_RENDER_THREADS)), (1, 1), (3, 3)] {
+            let (_dir, state) = state(ServerConfig {
+                render_threads: configured,
+                ..ServerConfig::default()
+            });
+            assert_eq!(state.render_threads, expected);
+        }
     }
 
     #[tokio::test]

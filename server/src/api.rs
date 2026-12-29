@@ -269,16 +269,13 @@ async fn preview(
     let (lib, asset) = state.photo(&library, &asset)?;
     let source = state.working_copy(lib, &asset).await?;
     let recipe = Recipe::from(&recipe);
-    let max_size = q.max_size.unwrap_or(DEFAULT_PREVIEW).clamp(64, 4096);
+    let options = RenderOptions {
+        max_size: Some(q.max_size.unwrap_or(DEFAULT_PREVIEW).clamp(64, 4096)),
+        threads: state.render_threads,
+    };
     let (bytes, width, height) = state
         .heavy(move || {
-            let out = render(
-                &source,
-                &recipe,
-                &RenderOptions {
-                    max_size: Some(max_size),
-                },
-            );
+            let out = render(&source, &recipe, &options);
             imaging::encode(&out, Format::Jpeg, 85).map(|b| (b, out.width(), out.height()))
         })
         .await??;
@@ -326,9 +323,13 @@ async fn export(
     let recipe = Recipe::from(&recipe);
     let format = body.format;
     let quality = body.quality.unwrap_or(92);
+    let options = RenderOptions {
+        max_size: None,
+        threads: state.render_threads,
+    };
     let (bytes, name) = state
         .with_original(lib, &asset, move |source| {
-            let out = render(&source, &recipe, &RenderOptions::default());
+            let out = render(&source, &recipe, &options);
             imaging::encode(&out, format, quality)
         })
         .await?;

@@ -50,4 +50,4 @@ Every step splits the image into bands of rows and works on them with several th
 - Decoding and encoding files use one thread per request, except where a RAW decoder brings its own.
 - 8 bits per channel in and out; 16-bit sources are reduced to 8 bits on decode. RAW files keep 16-bit linear precision, but highlights above the sensor's white point are clipped.
 - The web app loads its drawing engine and font from the Shady 16 server, never from Google's, and the `Content-Security-Policy` enforces it. The font covers Latin, Greek and Cyrillic; other scripts and emoji in file names show as boxes in the browser.
-- RAW files are decoded in full for folder-library thumbnails (cached on disk afterwards), so the first grid view of a RAW folder is slow.
+- RAW files are decoded in full for folder-library thumbnails (cached on disk afterwards), so the first grid view of a RAW folder is slow. Thumbnails of edited photos are made from the original too, also for Immich, unless its working copy is still in memory.

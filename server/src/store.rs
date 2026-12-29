@@ -29,6 +29,17 @@ pub struct EditFile {
     pub recipe: RecipeDto,
 }
 
+impl EditFile {
+    /// Names what this edit looks like: the same recipe gives the same version. The server's own
+    /// version is part of it, because a new release may render differently. Not stored.
+    pub fn edit_version(&self) -> String {
+        let recipe = serde_json::to_string(&self.recipe.sanitized()).expect("a recipe is JSON");
+        let mut hash = hex_sha256(&format!("{} {recipe}", env!("CARGO_PKG_VERSION")));
+        hash.truncate(16);
+        hash
+    }
+}
+
 pub struct EditStore {
     root: PathBuf,
 }
@@ -51,19 +62,11 @@ impl EditStore {
             .map_err(|e| anyhow::anyhow!("corrupt edit file {}: {e}", path.display()))?;
         if file.format != FORMAT || file.version > VERSION {
             return Err(AppError::BadRequest(format!(
-                "edit file {} has format {} v{}; this Shady 16 reads {FORMAT} up to v{VERSION}",
-                path.display(),
-                file.format,
-                file.version
+                "the saved edit has format {} v{}; this Shady 16 reads {FORMAT} up to v{VERSION}",
+                file.format, file.version
             )));
         }
         Ok(Some(file))
-    }
-
-    pub async fn exists(&self, library: &str, asset: &str) -> bool {
-        tokio::fs::try_exists(self.path(library, asset))
-            .await
-            .unwrap_or(false)
     }
 
     /// Saves atomically (write to a temp file, then rename), so a crash never leaves half a file.
@@ -134,7 +137,6 @@ mod tests {
         let loaded = store.get("lib", "a/b.jpg").await.unwrap().unwrap();
         assert_eq!(loaded.asset, "a/b.jpg");
         assert_eq!(loaded.recipe.light.exposure, 5.0, "stored sanitized");
-        assert!(store.exists("lib", "a/b.jpg").await);
 
         store.delete("lib", "a/b.jpg").await.unwrap();
         assert!(store.get("lib", "a/b.jpg").await.unwrap().is_none());

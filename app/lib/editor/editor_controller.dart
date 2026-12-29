@@ -7,6 +7,10 @@ import '../models/library.dart';
 import '../models/recipe.dart';
 import 'crop_math.dart';
 
+/// What the last successful save left on the server. [version] is null after the edit was
+/// removed, or when the server doesn't send versions.
+typedef SavedEdit = ({bool edited, String? version});
+
 /// State of one editing session: the recipe, undo history, live preview and autosave.
 ///
 /// Previews are requested with at most one request in flight; while one runs, further changes
@@ -62,12 +66,17 @@ class EditorController extends ChangeNotifier {
   bool _previewInFlight = false;
   bool _previewStale = false;
   Timer? _saveTimer;
+  Future<void>? _saving;
+  SavedEdit? _lastSave;
   bool _disposed = false;
 
   Recipe get recipe => _recipe;
   bool get canUndo => _undo.isNotEmpty;
   bool get canRedo => _redo.isNotEmpty;
   bool get hasUnsavedChanges => _recipe != _savedRecipe;
+
+  /// Null until something was saved in this session.
+  SavedEdit? get lastSave => _lastSave;
 
   /// Whether there is anything to compare: some light, color or detail edit, outside cropping.
   bool get canCompare => !cropping && _recipe.hasAdjustments;
@@ -187,23 +196,35 @@ class EditorController extends ChangeNotifier {
   }
 
   /// Saves immediately if anything is pending. Call when leaving the editor.
+  /// Completes when the newest recipe is saved, or saving it failed.
   Future<void> flush() async {
     _saveTimer?.cancel();
-    if (hasUnsavedChanges) await _save();
+    if (_saving == null && !hasUnsavedChanges) return;
+    await (_saving ??= _saveNewest().whenComplete(() => _saving = null));
   }
 
   void _scheduleSave() {
     _saveTimer?.cancel();
-    _saveTimer = Timer(_saveDelay, () => unawaited(_save()));
+    _saveTimer = Timer(_saveDelay, () => unawaited(flush()));
   }
 
-  Future<void> _save() async {
-    final recipe = _recipe;
+  /// Saves one recipe at a time, so an older one can't arrive after a newer one.
+  Future<void> _saveNewest() async {
+    Recipe recipe;
+    do {
+      recipe = _recipe;
+      await _save(recipe);
+    } while (recipe != _recipe);
+  }
+
+  Future<void> _save(Recipe recipe) async {
     try {
       if (recipe.isIdentity) {
         await api.deleteEdit(library, asset.id);
+        _lastSave = (edited: false, version: null);
       } else {
-        await api.saveEdit(library, asset.id, asset.name, recipe);
+        final version = await api.saveEdit(library, asset.id, asset.name, recipe);
+        _lastSave = (edited: true, version: version);
       }
       _savedRecipe = recipe;
       error = null;

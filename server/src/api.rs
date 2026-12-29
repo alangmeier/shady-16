@@ -23,6 +23,7 @@ use crate::imaging::{self, Format};
 use crate::library::AssetInfo;
 use crate::recipe_dto::RecipeDto;
 use crate::state::AppState;
+use crate::store::EditFile;
 
 type AppStateRef = State<Arc<AppState>>;
 
@@ -152,6 +153,8 @@ struct AssetOut {
     #[serde(flatten)]
     info: AssetInfo,
     edited: bool,
+    /// Changes with the saved edit; `null` when there is none, or none that can be read.
+    edit_version: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -170,8 +173,19 @@ async fn list_assets(
     let page = lib.list(q.cursor.as_deref(), limit).await?;
     let mut assets = Vec::with_capacity(page.assets.len());
     for info in page.assets {
-        let edited = state.store.exists(&library, &info.id).await;
-        assets.push(AssetOut { info, edited });
+        let (edited, edit_version) = match state.store.get(&library, &info.id).await {
+            Ok(edit) => (edit.is_some(), edit.map(|e| e.edit_version())),
+            // One bad sidecar must not hide the whole library.
+            Err(e) => {
+                tracing::warn!("cannot read the edit of {}: {e}", info.name);
+                (true, None)
+            }
+        };
+        assets.push(AssetOut {
+            info,
+            edited,
+            edit_version,
+        });
     }
     Ok(Json(AssetPageOut {
         assets,
@@ -179,16 +193,33 @@ async fn list_assets(
     }))
 }
 
+#[derive(Deserialize)]
+struct ThumbnailQuery {
+    /// Asks for the saved edit. The value only says which version the client knows of.
+    edit: Option<String>,
+}
+
 async fn thumbnail(
     State(state): AppStateRef,
     Path((library, asset)): Path<(String, String)>,
+    Query(q): Query<ThumbnailQuery>,
 ) -> AppResult<Response> {
     let (lib, asset) = state.photo(&library, &asset)?;
-    let blob = state.thumbnail(lib, &asset).await?;
+    let edit = match q.edit {
+        Some(_) => state.store.get(&library, &asset).await?,
+        None => None,
+    };
+    let blob = state.thumbnail(lib, &asset, edit.as_ref()).await?;
+    // Under an outdated URL, a browser must not keep what it gets.
+    let cache = if q.edit == edit.map(|e| e.edit_version()) {
+        "private, max-age=86400"
+    } else {
+        "no-store"
+    };
     Ok((
         [
             (header::CONTENT_TYPE, blob.content_type),
-            (header::CACHE_CONTROL, "private, max-age=86400"),
+            (header::CACHE_CONTROL, cache),
         ],
         blob.bytes,
     )
@@ -200,6 +231,18 @@ struct EditOut {
     recipe: RecipeDto,
     /// Unix seconds of the last save; `null` when the photo has never been edited.
     updated_at: Option<u64>,
+    /// Changes with the recipe; `null` when the photo has never been edited.
+    edit_version: Option<String>,
+}
+
+impl From<EditFile> for EditOut {
+    fn from(file: EditFile) -> Self {
+        Self {
+            edit_version: Some(file.edit_version()),
+            updated_at: Some(file.updated_at),
+            recipe: file.recipe,
+        }
+    }
 }
 
 async fn get_edit(
@@ -208,13 +251,11 @@ async fn get_edit(
 ) -> AppResult<Json<EditOut>> {
     let (_, asset) = state.photo(&library, &asset)?;
     Ok(Json(match state.store.get(&library, &asset).await? {
-        Some(file) => EditOut {
-            recipe: file.recipe,
-            updated_at: Some(file.updated_at),
-        },
+        Some(file) => file.into(),
         None => EditOut {
             recipe: RecipeDto::default(),
             updated_at: None,
+            edit_version: None,
         },
     }))
 }
@@ -238,10 +279,7 @@ async fn put_edit(
         .store
         .put(&library, &asset, &name, &body.recipe)
         .await?;
-    Ok(Json(EditOut {
-        recipe: file.recipe,
-        updated_at: Some(file.updated_at),
-    }))
+    Ok(Json(file.into()))
 }
 
 async fn delete_edit(
@@ -250,6 +288,7 @@ async fn delete_edit(
 ) -> AppResult<StatusCode> {
     let (_, asset) = state.photo(&library, &asset)?;
     state.store.delete(&library, &asset).await?;
+    state.thumbs.remove_edited(&library, &asset).await;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -528,6 +567,127 @@ mod tests {
         assert!(!data_dir.join("edits").exists());
         assert!(save("YS5qcGc").await.is_ok());
         assert!(data_dir.join("edits/p").exists());
+    }
+
+    /// A server with a folder library, `p`, holding the plain grey `a.png` of 60 x 40 pixels.
+    fn one_photo() -> (tempfile::TempDir, Router) {
+        let dir = tempfile::tempdir().unwrap();
+        let photo = shady_core::Image::filled(60, 40, [0.2; 3]);
+        let png = imaging::encode(&photo, Format::Png, 100).unwrap();
+        std::fs::write(dir.path().join("a.png"), png).unwrap();
+        let config = Config {
+            server: ServerConfig {
+                data_dir: dir.path().join("data"),
+                ..ServerConfig::default()
+            },
+            libraries: vec![LibraryConfig::Folder {
+                id: "p".into(),
+                name: None,
+                path: dir.path().into(),
+            }],
+        };
+        let state = Arc::new(AppState::new(&config).unwrap());
+        let app = router(state, &config.server);
+        (dir, app)
+    }
+
+    /// Sends a request about the library `p`. Returns the `Cache-Control` header and the body.
+    async fn call(app: &Router, method: Method, path: &str, body: &str) -> (String, Vec<u8>) {
+        let request = Request::builder()
+            .method(method)
+            .uri(format!("/api/libraries/p/assets{path}"))
+            .header("host", "localhost")
+            .header("content-type", "application/json")
+            .body(Body::from(body.to_string()))
+            .unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        assert!(response.status().is_success(), "{path}");
+        let cache = response.headers().get("cache-control");
+        let cache = cache.map_or("", |c| c.to_str().unwrap()).to_string();
+        let body = axum::body::to_bytes(response.into_body(), usize::MAX).await;
+        (cache, body.unwrap().to_vec())
+    }
+
+    async fn call_json(app: &Router, method: Method, path: &str, body: &str) -> serde_json::Value {
+        serde_json::from_slice(&call(app, method, path, body).await.1).unwrap()
+    }
+
+    /// Base64 of `a.png`.
+    const EDIT: &str = "/YS5wbmc/edit";
+    const THUMBNAIL: &str = "/YS5wbmc/thumbnail";
+
+    #[tokio::test]
+    async fn the_edit_version_follows_the_saved_edit() {
+        let (dir, app) = one_photo();
+        let save = |exposure: f32| {
+            let body = json!({ "recipe": { "light": { "exposure": exposure } } }).to_string();
+            let app = app.clone();
+            async move { call_json(&app, Method::PUT, EDIT, &body).await["edit_version"].clone() }
+        };
+        let read = || async {
+            let edit = call_json(&app, Method::GET, EDIT, "").await["edit_version"].clone();
+            let list = call_json(&app, Method::GET, "", "").await;
+            let listed = &list["assets"][0];
+            assert_eq!(listed["edit_version"], edit);
+            assert_eq!(listed["edited"], !edit.is_null());
+            edit
+        };
+        assert!(read().await.is_null());
+        let first = save(1.0).await;
+        assert!(first.is_string());
+        assert_eq!(read().await, first);
+        assert_ne!(save(1.1).await, first);
+        assert_eq!(save(1.0).await, first);
+        call(&app, Method::DELETE, EDIT, "").await;
+        assert!(read().await.is_null());
+
+        save(1.0).await;
+        let edits = dir.path().join("data/edits/p");
+        let sidecar = std::fs::read_dir(edits).unwrap().next().unwrap().unwrap();
+        std::fs::write(sidecar.path(), "{").unwrap();
+        let list = call_json(&app, Method::GET, "", "").await;
+        let listed = &list["assets"][0];
+        assert_eq!(listed["edited"], true);
+        assert!(listed["edit_version"].is_null());
+    }
+
+    #[tokio::test]
+    async fn the_edited_thumbnail_shows_the_saved_edit() {
+        const KEEP: &str = "private, max-age=86400";
+        let (dir, app) = one_photo();
+        let get = |query: String| {
+            let app = app.clone();
+            async move { call(&app, Method::GET, &format!("{THUMBNAIL}{query}"), "").await }
+        };
+        let (cache, original) = get(String::new()).await;
+        assert_eq!(cache, KEEP);
+
+        let recipe = json!({
+            "light": { "exposure": 1.0 },
+            "geometry": {
+                "quarter_turns": 1,
+                "crop": { "x": 0.0, "y": 0.0, "width": 1.0, "height": 0.5 },
+            },
+        });
+        let body = json!({ "recipe": recipe }).to_string();
+        let saved = call_json(&app, Method::PUT, EDIT, &body).await;
+        let current = format!("?edit={}", saved["edit_version"].as_str().unwrap());
+        let (cache, edited) = get(current.clone()).await;
+        assert_eq!(cache, KEEP);
+        let before = imaging::decode(&original, 1).unwrap();
+        let after = imaging::decode(&edited, 1).unwrap();
+        assert_eq!((before.width(), before.height()), (60, 40));
+        assert_eq!((after.width(), after.height()), (40, 30));
+        assert!(after.pixels()[0][0] > before.pixels()[0][0] * 1.5);
+
+        assert_eq!(get("?edit=old".into()).await, ("no-store".into(), edited));
+        assert_eq!(get(String::new()).await, (KEEP.into(), original.clone()));
+
+        let files = || std::fs::read_dir(dir.path().join("data/thumbnails/p")).unwrap();
+        assert_eq!(files().count(), 2);
+        call(&app, Method::DELETE, EDIT, "").await;
+        assert_eq!(files().count(), 1);
+        assert_eq!(get(current).await, ("no-store".into(), original));
     }
 
     #[tokio::test]

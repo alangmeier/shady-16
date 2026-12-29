@@ -31,6 +31,7 @@ class Asset {
     required this.name,
     this.date,
     this.edited = false,
+    this.editVersion,
   });
 
   factory Asset.fromJson(Map<String, dynamic> json) => Asset(
@@ -38,6 +39,7 @@ class Asset {
         name: json['name'] as String,
         date: json['date'] as String?,
         edited: json['edited'] == true,
+        editVersion: json['edit_version'] as String?,
       );
 
   final String id;
@@ -45,8 +47,11 @@ class Asset {
   final String? date;
   final bool edited;
 
-  Asset copyWith({bool? edited}) =>
-      Asset(id: id, name: name, date: date, edited: edited ?? this.edited);
+  /// Changes with every saved edit. Null when unedited, or when the server doesn't send it.
+  final String? editVersion;
+
+  Asset withEdit({required bool edited, String? version}) =>
+      Asset(id: id, name: name, date: date, edited: edited, editVersion: version);
 }
 
 @immutable

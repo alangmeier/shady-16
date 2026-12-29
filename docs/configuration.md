@@ -13,7 +13,7 @@ Shady 16 reads a TOML file (default `shady.toml`, in Docker `/config/shady.toml`
 | `allowed_hosts` | `[]` | `SHADY_ALLOWED_HOSTS` (comma-separated) | Public host names a server without a token answers to; see [Access](#access). |
 | `preview_source_size` | `2560` | | Longest side of the in-memory working copy used for previews. Higher is sharper when zoomed, but slower. |
 | `max_megapixels` | `200` | | Larger photos are refused. See [Memory](#memory). |
-| `thumbnail_cache_mb` | `256` | | How much disk space all saved thumbnails may take together, in MB. One takes about 50 KB, so the default holds about 5000. When it is full, the ones not looked at for the longest time are deleted, and made again when needed. `0` saves none. |
+| `thumbnail_cache_mb` | `256` | | How much disk space all saved thumbnails may take together, in MB. One takes about 50 KB, so the default holds about 5000. An edited photo has two: the original and the latest edit. When it is full, the ones not looked at for the longest time are deleted, and made again when needed. `0` saves none. |
 | `cors_origins` | `[]` | | Extra browser origins allowed to call the API (only for development). The web app that Shady 16 serves talks only to its own server. |
 
 Other variables:
@@ -58,7 +58,7 @@ url = "http://immich-server:2283"
 api_key_env = "IMMICH_API_KEY"   # or: api_key = "..."
 ```
 
-Create the key in Immich under *Account Settings → API Keys*. It needs permission to read assets and to search. Shady 16 lists your images newest first and uses Immich's thumbnails.
+Create the key in Immich under *Account Settings → API Keys*. It needs permission to read assets and to search. Shady 16 lists your images newest first and uses Immich's thumbnails for photos without an edit.
 
 RAW originals are decoded by Shady 16 at full resolution. Originals Shady 16 cannot decode, such as HEIC or a RAW from an unsupported camera, are edited from Immich's full-size JPEG rendition (or its preview if the full-size one is disabled). Exports from those are limited to that rendition's resolution.
 

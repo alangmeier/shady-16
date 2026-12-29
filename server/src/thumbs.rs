@@ -1,4 +1,7 @@
-//! Thumbnails on disk: `<data_dir>/thumbnails/<library-id>/<sha256(version)>.jpg`.
+//! Thumbnails on disk, in `<data_dir>/thumbnails/<library-id>/`:
+//! - originals: `<sha256(version)>.jpg`
+//! - edited photos: `<sha256(asset-id)>.edited`, the version's hash followed by the JPEG. A photo
+//!   has only one, so a new edit replaces the thumbnail of the one before.
 //!
 //! A cache, so every file may be deleted at any time. Its size is limited; the thumbnails that
 //! were not looked at for the longest time go first. The modification time says when that was.
@@ -20,6 +23,36 @@ pub struct ThumbCache {
     writes: AtomicU64,
 }
 
+/// Where a thumbnail is, and what its file must start with to be the one asked for.
+pub struct ThumbKey {
+    library: String,
+    file: String,
+    stamp: String,
+}
+
+impl ThumbKey {
+    pub fn original(library: &str, version: &str) -> Self {
+        Self {
+            library: library.into(),
+            file: format!("{}.jpg", hex_sha256(version)),
+            stamp: String::new(),
+        }
+    }
+
+    /// `version` must change with the photo and with its edit.
+    pub fn edited(library: &str, asset: &str, version: &str) -> Self {
+        Self {
+            library: library.into(),
+            file: edited_file(asset),
+            stamp: hex_sha256(version),
+        }
+    }
+}
+
+fn edited_file(asset: &str) -> String {
+    format!("{}.edited", hex_sha256(asset))
+}
+
 impl ThumbCache {
     pub fn new(data_dir: &Path, max_megabytes: u32) -> Self {
         Self {
@@ -30,9 +63,13 @@ impl ThumbCache {
         }
     }
 
-    pub async fn get(&self, library: &str, version: &str) -> Option<Vec<u8>> {
-        let path = self.path(library, version);
-        let bytes = tokio::fs::read(&path).await.ok()?;
+    pub async fn get(&self, key: &ThumbKey) -> Option<Vec<u8>> {
+        let path = self.path(key);
+        let mut bytes = tokio::fs::read(&path).await.ok()?;
+        if !bytes.starts_with(key.stamp.as_bytes()) {
+            return None;
+        }
+        bytes.drain(..key.stamp.len());
         // Mark it as used. On failure it only gets removed earlier than it should.
         let _ = tokio::task::spawn_blocking(move || {
             std::fs::File::options()
@@ -45,18 +82,30 @@ impl ThumbCache {
     }
 
     /// Best effort: a failed write only costs a re-render next time.
-    pub async fn put(&self, library: &str, version: &str, bytes: &[u8]) {
+    pub async fn put(&self, key: &ThumbKey, bytes: &[u8]) {
         if self.max_bytes == 0 {
             return;
         }
-        if let Err(e) = self.write(&self.path(library, version), bytes).await {
+        let bytes = [key.stamp.as_bytes(), bytes].concat();
+        if let Err(e) = self.write(&self.path(key), &bytes).await {
             tracing::warn!("cannot save a thumbnail: {e}");
             return;
         }
         let mut size = self.size.lock().await;
+        // Too high when this replaced a file. That only makes the next count come earlier.
         *size = size.map(|s| s + bytes.len() as u64);
         if size.is_none_or(|s| s > self.max_bytes) {
             *size = self.remove_oldest().await;
+        }
+    }
+
+    /// Removes the edited thumbnail of a photo, if there is one.
+    pub async fn remove_edited(&self, library: &str, asset: &str) {
+        let path = self.dir.join(library).join(edited_file(asset));
+        if let Err(e) = tokio::fs::remove_file(path).await {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                tracing::warn!("cannot remove a thumbnail: {e}");
+            }
         }
     }
 
@@ -85,10 +134,8 @@ impl ThumbCache {
             .ok()
     }
 
-    fn path(&self, library: &str, version: &str) -> PathBuf {
-        self.dir
-            .join(library)
-            .join(format!("{}.jpg", hex_sha256(version)))
+    fn path(&self, key: &ThumbKey) -> PathBuf {
+        self.dir.join(&key.library).join(&key.file)
     }
 }
 
@@ -130,17 +177,21 @@ mod tests {
 
     const MB: usize = 1024 * 1024;
 
+    fn key(version: &str) -> ThumbKey {
+        ThumbKey::original("lib", version)
+    }
+
     fn age(cache: &ThumbCache, version: &str, seconds: u64) {
         std::fs::File::options()
             .write(true)
-            .open(cache.path("lib", version))
+            .open(cache.path(&key(version)))
             .unwrap()
             .set_modified(SystemTime::now() - Duration::from_secs(seconds))
             .unwrap();
     }
 
     fn exists(cache: &ThumbCache, version: &str) -> bool {
-        cache.path("lib", version).exists()
+        cache.path(&key(version)).exists()
     }
 
     #[tokio::test]
@@ -148,13 +199,13 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let cache = ThumbCache::new(dir.path(), 3);
         for (version, seconds) in [("a", 300), ("b", 200), ("c", 100)] {
-            cache.put("lib", version, &vec![0; MB]).await;
+            cache.put(&key(version), &vec![0; MB]).await;
             age(&cache, version, seconds);
         }
         assert!(exists(&cache, "a"), "exactly at the limit is fine");
 
-        assert!(cache.get("lib", "a").await.is_some());
-        cache.put("lib", "d", &vec![0; MB]).await;
+        assert!(cache.get(&key("a")).await.is_some());
+        cache.put(&key("d"), &vec![0; MB]).await;
         assert!(!exists(&cache, "b") && !exists(&cache, "c"));
         assert!(exists(&cache, "a") && exists(&cache, "d"));
     }
@@ -164,23 +215,43 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let before = ThumbCache::new(dir.path(), 10);
         for (version, seconds) in [("a", 300), ("b", 200), ("c", 100)] {
-            before.put("lib", version, &vec![0; MB]).await;
+            before.put(&key(version), &vec![0; MB]).await;
             age(&before, version, seconds);
         }
         let cache = ThumbCache::new(dir.path(), 2);
         cache.prune().await;
         assert!(!exists(&cache, "a") && !exists(&cache, "b"));
-        assert_eq!(cache.get("lib", "c").await.unwrap().len(), MB);
+        assert_eq!(cache.get(&key("c")).await.unwrap().len(), MB);
+    }
+
+    #[tokio::test]
+    async fn keeps_only_the_latest_edited_thumbnail() {
+        let dir = tempfile::tempdir().unwrap();
+        let cache = ThumbCache::new(dir.path(), 1);
+        let edited = |version| ThumbKey::edited("lib", "a", version);
+        let files = || std::fs::read_dir(dir.path().join("thumbnails/lib")).unwrap();
+
+        cache.put(&key("a"), b"original").await;
+        cache.put(&edited("1"), b"first").await;
+        cache.put(&edited("2"), b"second").await;
+        assert_eq!(files().count(), 2);
+        assert!(cache.get(&edited("1")).await.is_none());
+        assert_eq!(cache.get(&edited("2")).await.unwrap(), b"second");
+
+        cache.remove_edited("lib", "a").await;
+        assert!(cache.get(&edited("2")).await.is_none());
+        assert_eq!(cache.get(&key("a")).await.unwrap(), b"original");
+        cache.remove_edited("lib", "a").await;
     }
 
     #[tokio::test]
     async fn zero_turns_it_off() {
         let dir = tempfile::tempdir().unwrap();
-        ThumbCache::new(dir.path(), 1).put("lib", "a", b"x").await;
+        ThumbCache::new(dir.path(), 1).put(&key("a"), b"x").await;
         let cache = ThumbCache::new(dir.path(), 0);
         cache.prune().await;
-        assert!(cache.get("lib", "a").await.is_none());
-        cache.put("lib", "b", b"x").await;
-        assert!(cache.get("lib", "b").await.is_none());
+        assert!(cache.get(&key("a")).await.is_none());
+        cache.put(&key("b"), b"x").await;
+        assert!(cache.get(&key("b")).await.is_none());
     }
 }

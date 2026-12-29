@@ -24,7 +24,9 @@ class _FakeApi extends ShadyApi {
   }
 
   @override
-  Future<void> saveEdit(String library, String asset, String name, Recipe recipe) async {}
+  Future<String?> saveEdit(
+          String library, String asset, String name, Recipe recipe) async =>
+      null;
 
   @override
   Future<void> deleteEdit(String library, String asset) async {}

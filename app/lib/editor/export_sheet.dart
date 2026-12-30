@@ -9,6 +9,11 @@ Future<void> showExportSheet(BuildContext context, EditorController controller) 
   return showModalBottomSheet<void>(
     context: context,
     showDragHandle: true,
+    // As tall as its content, which scrolls on very small screens.
+    isScrollControlled: true,
+    useSafeArea: true,
+    // Keeps the switch close to its text on wide screens.
+    constraints: const BoxConstraints(maxWidth: 440),
     builder: (_) => _ExportSheet(controller: controller),
   );
 }
@@ -25,6 +30,7 @@ class _ExportSheet extends StatefulWidget {
 class _ExportSheetState extends State<_ExportSheet> {
   ExportFormat _format = ExportFormat.jpeg;
   double _quality = 92;
+  bool _removeLocation = false;
   bool _busy = false;
   String? _error;
 
@@ -37,7 +43,8 @@ class _ExportSheetState extends State<_ExportSheet> {
     final navigator = Navigator.of(context);
     try {
       final file = await c.api.export(
-          c.library, c.asset.id, c.recipe, _format, _quality.round());
+          c.library, c.asset.id, c.recipe, _format, _quality.round(),
+          removeLocation: _removeLocation);
       await SharePlus.instance.share(ShareParams(
         files: [XFile.fromData(file.bytes, mimeType: file.mimeType, name: file.fileName)],
         fileNameOverrides: [file.fileName],
@@ -54,7 +61,7 @@ class _ExportSheetState extends State<_ExportSheet> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return SafeArea(
-      child: Padding(
+      child: SingleChildScrollView(
         padding: const EdgeInsets.fromLTRB(24, 0, 24, 24),
         child: Column(
           mainAxisSize: MainAxisSize.min,
@@ -88,6 +95,13 @@ class _ExportSheetState extends State<_ExportSheet> {
                 onChanged: _busy ? null : (v) => setState(() => _quality = v),
               ),
             ],
+            const SizedBox(height: 8),
+            SwitchListTile(
+              contentPadding: EdgeInsets.zero,
+              title: Text('Remove location from metadata', style: theme.textTheme.bodyMedium),
+              value: _removeLocation,
+              onChanged: _busy ? null : (v) => setState(() => _removeLocation = v),
+            ),
             if (_error != null) ...[
               const SizedBox(height: 8),
               Text(_error!, style: TextStyle(color: theme.colorScheme.error)),

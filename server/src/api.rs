@@ -674,8 +674,8 @@ mod tests {
         let current = format!("?edit={}", saved["edit_version"].as_str().unwrap());
         let (cache, edited) = get(current.clone()).await;
         assert_eq!(cache, KEEP);
-        let before = imaging::decode(&original, 1).unwrap();
-        let after = imaging::decode(&edited, 1).unwrap();
+        let before = imaging::decode(&original, 1).unwrap().into_image();
+        let after = imaging::decode(&edited, 1).unwrap().into_image();
         assert_eq!((before.width(), before.height()), (60, 40));
         assert_eq!((after.width(), after.height()), (40, 30));
         assert!(after.pixels()[0][0] > before.pixels()[0][0] * 1.5);

@@ -3,13 +3,13 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use shady_core::{render, resize_to_fit, Image, Recipe, RenderOptions};
+use shady_core::{render, Image, Recipe, RenderOptions};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::auth::Access;
 use crate::config::{Config, MAX_RENDER_THREADS};
 use crate::error::{AppError, AppResult};
-use crate::imaging::{self, DecodeError, Format};
+use crate::imaging::{self, DecodeError, Decoded, Format};
 use crate::library::{Blob, Library};
 use crate::store::{EditFile, EditStore};
 use crate::thumbs::{ThumbCache, ThumbKey};
@@ -160,7 +160,7 @@ impl AppState {
             return Ok(img);
         }
         let (size, threads) = (self.preview_source_size, self.render_threads);
-        let resize = move |full: Image| resize_to_fit(&full, size, threads);
+        let resize = move |full: Decoded| full.to_fit(size, threads);
         let (working, _) = self.with_original_in(slot, library, asset, resize).await?;
         let working = Arc::new(working);
 
@@ -179,6 +179,7 @@ impl AppState {
         work: impl FnOnce(Image) -> T + Send + 'static,
     ) -> AppResult<(T, String)> {
         let slot = self.slots.take().await?;
+        let work = move |full: Decoded| work(full.into_image());
         self.with_original_in(slot, library, asset, work).await
     }
 
@@ -216,21 +217,23 @@ impl AppState {
         // Right after editing, the working copy is still there and saves decoding the original.
         let working = edit.and_then(|_| self.cached_source(&source_key(library, &version)));
         let threads = self.render_threads;
-        let make = move |source: &Image| {
-            let options = RenderOptions {
-                max_size: Some(THUMBNAIL_SIZE),
-                threads,
-            };
-            let small = match recipe {
-                Some(recipe) => render(source, &recipe, &options),
-                None => resize_to_fit(source, THUMBNAIL_SIZE, threads),
-            };
-            imaging::encode(&small, Format::Jpeg, 80)
+        let options = RenderOptions {
+            max_size: Some(THUMBNAIL_SIZE),
+            threads,
         };
-        let bytes = match working {
-            Some(working) => slot.run(move || make(&working)).await?.1?,
-            None => {
-                let work = move |full: Image| make(&full);
+        let encode = |small: Image| imaging::encode(&small, Format::Jpeg, 80);
+        let bytes = match (recipe, working) {
+            (Some(recipe), Some(working)) => {
+                let work = move || encode(render(&working, &recipe, &options));
+                slot.run(work).await?.1?
+            }
+            (recipe, _) => {
+                let work = move |full: Decoded| {
+                    encode(match recipe {
+                        Some(recipe) => render(&full.into_image(), &recipe, &options),
+                        None => full.to_fit(THUMBNAIL_SIZE, threads),
+                    })
+                };
                 self.with_original_in(slot, library, asset, work).await?.0?
             }
         };
@@ -264,7 +267,7 @@ impl AppState {
         slot: Slot,
         library: &Library,
         asset: &str,
-        work: impl FnOnce(Image) -> T + Send + 'static,
+        work: impl FnOnce(Decoded) -> T + Send + 'static,
     ) -> AppResult<(T, String)> {
         let max = self.max_megapixels;
         let (original, name) = library.original(asset).await?;
@@ -445,7 +448,9 @@ mod tests {
         let thumbnails = dir.path().join("data/thumbnails");
         std::fs::remove_dir_all(&thumbnails).unwrap();
         let from_working_copy = thumbnail().await.unwrap();
-        let img = imaging::decode(&from_working_copy.bytes, 1).unwrap();
+        let img = imaging::decode(&from_working_copy.bytes, 1)
+            .unwrap()
+            .into_image();
         assert_eq!((img.width(), img.height()), (341, 512));
 
         std::fs::remove_dir_all(&thumbnails).unwrap();

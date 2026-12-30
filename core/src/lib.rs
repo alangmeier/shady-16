@@ -20,4 +20,4 @@ mod tone;
 pub use crate::image::Image;
 pub use crate::pipeline::{render, RenderOptions};
 pub use crate::recipe::{Color, Crop, Detail, Geometry, Light, Recipe};
-pub use crate::resize::resize_to_fit;
+pub use crate::resize::{resize_to_fit, srgb8_to_fit};

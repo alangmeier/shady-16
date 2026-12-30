@@ -34,8 +34,12 @@ pub struct AppState {
 }
 
 /// Bounds concurrent decodes and renders, which are memory-heavy, and how many wait for one.
+/// Background work (thumbnails) leaves a slot free, so a photo someone opens never waits behind
+/// a gallery page. With a single slot, it waits for at most one thumbnail.
 struct Slots {
     running: Arc<Semaphore>,
+    /// Background work holds one of these too, and queues here rather than for `running`.
+    background: Arc<Semaphore>,
     /// Counts the running ones too.
     admitted: Arc<Semaphore>,
 }
@@ -43,6 +47,7 @@ struct Slots {
 /// The right to do memory-heavy work, until it is dropped.
 struct Slot {
     _running: OwnedSemaphorePermit,
+    _background: Option<OwnedSemaphorePermit>,
     _admitted: OwnedSemaphorePermit,
 }
 
@@ -50,17 +55,39 @@ impl Slots {
     fn new(running: usize, waiting: usize) -> Self {
         Self {
             running: Arc::new(Semaphore::new(running)),
+            background: Arc::new(Semaphore::new((running - 1).max(1))),
             admitted: Arc::new(Semaphore::new(running + waiting)),
         }
     }
 
+    /// A slot for work someone is waiting for, such as a preview or an export.
     async fn take(&self) -> AppResult<Slot> {
+        self.take_after(None, self.admit()?).await
+    }
+
+    /// A slot for work that lets `take` go first.
+    async fn take_background(&self) -> AppResult<Slot> {
+        let admitted = self.admit()?;
+        let background = self.background.clone().acquire_owned().await;
+        let background = background.map_err(|e| AppError::Internal(e.into()))?;
+        self.take_after(Some(background), admitted).await
+    }
+
+    fn admit(&self) -> AppResult<OwnedSemaphorePermit> {
         let admitted = self.admitted.clone().try_acquire_owned();
-        let _admitted = admitted.map_err(|_| AppError::Busy)?;
+        admitted.map_err(|_| AppError::Busy)
+    }
+
+    async fn take_after(
+        &self,
+        _background: Option<OwnedSemaphorePermit>,
+        _admitted: OwnedSemaphorePermit,
+    ) -> AppResult<Slot> {
         let running = self.running.clone().acquire_owned().await;
         let _running = running.map_err(|e| AppError::Internal(e.into()))?;
         Ok(Slot {
             _running,
+            _background,
             _admitted,
         })
     }
@@ -180,7 +207,7 @@ impl AppState {
             return Ok(jpeg(bytes));
         }
 
-        let slot = self.slots.take().await?;
+        let slot = self.slots.take_background().await?;
         // Another request may have made it in the meantime.
         if let Some(bytes) = self.thumbs.get(&key).await {
             return Ok(jpeg(bytes));
@@ -321,6 +348,36 @@ mod tests {
         tokio::time::timeout(std::time::Duration::from_millis(20), future)
             .await
             .is_err()
+    }
+
+    #[tokio::test]
+    async fn thumbnails_leave_a_slot_for_the_editor() {
+        let slots = Slots::new(2, 10);
+        let thumbnail = slots.take_background().await.unwrap();
+        let mut next_thumbnail = Box::pin(slots.take_background());
+        assert!(is_pending(&mut next_thumbnail).await);
+
+        let preview = slots.take().await.unwrap();
+        drop(thumbnail);
+        let _next_thumbnail = next_thumbnail.await.unwrap();
+        drop(preview);
+    }
+
+    #[tokio::test]
+    async fn with_one_slot_the_editor_is_next() {
+        let slots = Slots::new(1, 10);
+        let thumbnail = slots.take_background().await.unwrap();
+        let mut next_thumbnail = Box::pin(slots.take_background());
+        assert!(is_pending(&mut next_thumbnail).await);
+        let mut preview = Box::pin(slots.take());
+        assert!(is_pending(&mut preview).await);
+
+        drop(thumbnail);
+        // The thumbnail asks first, but the preview was already in line for the slot.
+        assert!(is_pending(&mut next_thumbnail).await);
+        let preview = preview.await.unwrap();
+        drop(preview);
+        assert!(next_thumbnail.await.is_ok());
     }
 
     #[tokio::test]

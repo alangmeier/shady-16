@@ -7,14 +7,15 @@ const minCropSide = 0.05;
 
 enum CropHandle { topLeft, topRight, bottomLeft, bottomRight, move }
 
-/// Common aspect ratios (width / height). `null` is free-form.
+/// Common aspect ratios, longest side : shortest side. `null` is free-form.
+/// Portrait crops use the inverse.
 const cropAspects = <String, double?>{
   'Free': null,
   '1:1': 1,
+  '5:4': 5 / 4,
   '4:3': 4 / 3,
   '3:2': 3 / 2,
   '16:9': 16 / 9,
-  '4:5': 4 / 5,
 };
 
 /// Moves or resizes [start] by a drag of ([dx], [dy]) in normalized units.
@@ -71,11 +72,18 @@ CropRect dragCrop(
   return CropRect(left ? anchorX - w : anchorX, top ? anchorY - h : anchorY, w, h);
 }
 
-/// The largest centred crop with [aspect] (pixels width/height), or the full image if `null`.
-CropRect centeredCrop(double? aspect, double imageAspect) {
+/// The largest crop with [aspect] (pixels width/height), or the full image if `null`.
+///
+/// It is centred in the image, or as close to the centre of [around] as fits.
+CropRect largestCrop(double? aspect, double imageAspect, {CropRect around = CropRect.full}) {
   if (aspect == null) return CropRect.full;
   final r = aspect / imageAspect;
   final w = r >= 1 ? 1.0 : r;
   final h = r >= 1 ? 1 / r : 1.0;
-  return CropRect((1 - w) / 2, (1 - h) / 2, w, h);
+  return CropRect(
+    (around.x + (around.width - w) / 2).clamp(0.0, 1 - w).toDouble(),
+    (around.y + (around.height - h) / 2).clamp(0.0, 1 - h).toDouble(),
+    w,
+    h,
+  );
 }

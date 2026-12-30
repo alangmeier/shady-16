@@ -2,7 +2,7 @@ import 'package:flutter/material.dart';
 
 import '../models/recipe.dart';
 import '../widgets/adjustment_slider.dart';
-import 'crop_math.dart';
+import 'crop_aspect_picker.dart';
 import 'editor_controller.dart';
 
 /// The editor's sections. Shown stacked on wide screens and as tabs on narrow ones.
@@ -92,16 +92,19 @@ class CropControls extends StatelessWidget {
         if (c.cropping)
           Padding(
             padding: const EdgeInsets.symmetric(horizontal: 16),
-            child: Wrap(
-              spacing: 6,
-              runSpacing: 6,
+            child: Row(
               children: [
-                for (final entry in cropAspects.entries)
-                  ChoiceChip(
-                    label: Text(entry.key),
-                    selected: c.cropAspectName == entry.key,
-                    onSelected: (_) => c.setCropAspect(entry.key),
+                Expanded(
+                  child: CropAspectMenu(
+                    selected: c.cropAspectName,
+                    onSelected: c.setCropAspect,
                   ),
+                ),
+                const SizedBox(width: 16),
+                CropDirectionButton(
+                  portrait: c.cropPortrait,
+                  onPressed: c.canTurnCrop ? c.turnCrop : null,
+                ),
               ],
             ),
           ),

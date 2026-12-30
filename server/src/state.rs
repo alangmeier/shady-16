@@ -3,13 +3,13 @@
 use std::collections::VecDeque;
 use std::sync::{Arc, Mutex};
 
-use shady_core::{render, resize_to_fit, Image, Recipe, RenderOptions};
+use shady_core::{render, Image, Recipe, RenderOptions};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::auth::Access;
 use crate::config::{Config, MAX_RENDER_THREADS};
 use crate::error::{AppError, AppResult};
-use crate::imaging::{self, DecodeError, Format};
+use crate::imaging::{self, DecodeError, Decoded, Format};
 use crate::library::{Blob, Library};
 use crate::store::{EditFile, EditStore};
 use crate::thumbs::{ThumbCache, ThumbKey};
@@ -34,8 +34,12 @@ pub struct AppState {
 }
 
 /// Bounds concurrent decodes and renders, which are memory-heavy, and how many wait for one.
+/// Background work (thumbnails) leaves a slot free, so a photo someone opens never waits behind
+/// a gallery page. With a single slot, each `take` waits for at most one thumbnail.
 struct Slots {
     running: Arc<Semaphore>,
+    /// Background work holds one of these too, and queues here rather than for `running`.
+    background: Arc<Semaphore>,
     /// Counts the running ones too.
     admitted: Arc<Semaphore>,
 }
@@ -43,6 +47,7 @@ struct Slots {
 /// The right to do memory-heavy work, until it is dropped.
 struct Slot {
     _running: OwnedSemaphorePermit,
+    _background: Option<OwnedSemaphorePermit>,
     _admitted: OwnedSemaphorePermit,
 }
 
@@ -50,17 +55,39 @@ impl Slots {
     fn new(running: usize, waiting: usize) -> Self {
         Self {
             running: Arc::new(Semaphore::new(running)),
+            background: Arc::new(Semaphore::new((running - 1).max(1))),
             admitted: Arc::new(Semaphore::new(running + waiting)),
         }
     }
 
+    /// A slot for work someone is waiting for, such as a preview or an export.
     async fn take(&self) -> AppResult<Slot> {
+        self.take_after(None, self.admit()?).await
+    }
+
+    /// A slot for work that lets `take` go first.
+    async fn take_background(&self) -> AppResult<Slot> {
+        let admitted = self.admit()?;
+        let background = self.background.clone().acquire_owned().await;
+        let background = background.map_err(|e| AppError::Internal(e.into()))?;
+        self.take_after(Some(background), admitted).await
+    }
+
+    fn admit(&self) -> AppResult<OwnedSemaphorePermit> {
         let admitted = self.admitted.clone().try_acquire_owned();
-        let _admitted = admitted.map_err(|_| AppError::Busy)?;
+        admitted.map_err(|_| AppError::Busy)
+    }
+
+    async fn take_after(
+        &self,
+        _background: Option<OwnedSemaphorePermit>,
+        _admitted: OwnedSemaphorePermit,
+    ) -> AppResult<Slot> {
         let running = self.running.clone().acquire_owned().await;
         let _running = running.map_err(|e| AppError::Internal(e.into()))?;
         Ok(Slot {
             _running,
+            _background,
             _admitted,
         })
     }
@@ -133,7 +160,7 @@ impl AppState {
             return Ok(img);
         }
         let (size, threads) = (self.preview_source_size, self.render_threads);
-        let resize = move |full: Image| resize_to_fit(&full, size, threads);
+        let resize = move |full: Decoded| full.to_fit(size, threads);
         let (working, _) = self.with_original_in(slot, library, asset, resize).await?;
         let working = Arc::new(working);
 
@@ -152,6 +179,7 @@ impl AppState {
         work: impl FnOnce(Image) -> T + Send + 'static,
     ) -> AppResult<(T, String)> {
         let slot = self.slots.take().await?;
+        let work = move |full: Decoded| work(full.into_image());
         self.with_original_in(slot, library, asset, work).await
     }
 
@@ -180,7 +208,7 @@ impl AppState {
             return Ok(jpeg(bytes));
         }
 
-        let slot = self.slots.take().await?;
+        let slot = self.slots.take_background().await?;
         // Another request may have made it in the meantime.
         if let Some(bytes) = self.thumbs.get(&key).await {
             return Ok(jpeg(bytes));
@@ -189,21 +217,23 @@ impl AppState {
         // Right after editing, the working copy is still there and saves decoding the original.
         let working = edit.and_then(|_| self.cached_source(&source_key(library, &version)));
         let threads = self.render_threads;
-        let make = move |source: &Image| {
-            let options = RenderOptions {
-                max_size: Some(THUMBNAIL_SIZE),
-                threads,
-            };
-            let small = match recipe {
-                Some(recipe) => render(source, &recipe, &options),
-                None => resize_to_fit(source, THUMBNAIL_SIZE, threads),
-            };
-            imaging::encode(&small, Format::Jpeg, 80)
+        let options = RenderOptions {
+            max_size: Some(THUMBNAIL_SIZE),
+            threads,
         };
-        let bytes = match working {
-            Some(working) => slot.run(move || make(&working)).await?.1?,
-            None => {
-                let work = move |full: Image| make(&full);
+        let encode = |small: Image| imaging::encode(&small, Format::Jpeg, 80);
+        let bytes = match (recipe, working) {
+            (Some(recipe), Some(working)) => {
+                let work = move || encode(render(&working, &recipe, &options));
+                slot.run(work).await?.1?
+            }
+            (recipe, _) => {
+                let work = move |full: Decoded| {
+                    encode(match recipe {
+                        Some(recipe) => render(&full.into_image(), &recipe, &options),
+                        None => full.to_fit(THUMBNAIL_SIZE, threads),
+                    })
+                };
                 self.with_original_in(slot, library, asset, work).await?.0?
             }
         };
@@ -237,7 +267,7 @@ impl AppState {
         slot: Slot,
         library: &Library,
         asset: &str,
-        work: impl FnOnce(Image) -> T + Send + 'static,
+        work: impl FnOnce(Decoded) -> T + Send + 'static,
     ) -> AppResult<(T, String)> {
         let max = self.max_megapixels;
         let (original, name) = library.original(asset).await?;
@@ -324,6 +354,36 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn thumbnails_leave_a_slot_for_the_editor() {
+        let slots = Slots::new(2, 10);
+        let thumbnail = slots.take_background().await.unwrap();
+        let mut next_thumbnail = Box::pin(slots.take_background());
+        assert!(is_pending(&mut next_thumbnail).await);
+
+        let preview = slots.take().await.unwrap();
+        drop(thumbnail);
+        let _next_thumbnail = next_thumbnail.await.unwrap();
+        drop(preview);
+    }
+
+    #[tokio::test]
+    async fn with_one_slot_the_editor_is_next() {
+        let slots = Slots::new(1, 10);
+        let thumbnail = slots.take_background().await.unwrap();
+        let mut next_thumbnail = Box::pin(slots.take_background());
+        assert!(is_pending(&mut next_thumbnail).await);
+        let mut preview = Box::pin(slots.take());
+        assert!(is_pending(&mut preview).await);
+
+        drop(thumbnail);
+        // The thumbnail asks first, but the preview was already in line for the slot.
+        assert!(is_pending(&mut next_thumbnail).await);
+        let preview = preview.await.unwrap();
+        drop(preview);
+        assert!(next_thumbnail.await.is_ok());
+    }
+
+    #[tokio::test]
     async fn abandoned_work_keeps_its_slot_until_it_ends() {
         let slots = Slots::new(1, 1);
         let slot = slots.take().await.unwrap();
@@ -388,7 +448,9 @@ mod tests {
         let thumbnails = dir.path().join("data/thumbnails");
         std::fs::remove_dir_all(&thumbnails).unwrap();
         let from_working_copy = thumbnail().await.unwrap();
-        let img = imaging::decode(&from_working_copy.bytes, 1).unwrap();
+        let img = imaging::decode(&from_working_copy.bytes, 1)
+            .unwrap()
+            .into_image();
         assert_eq!((img.width(), img.height()), (341, 512));
 
         std::fs::remove_dir_all(&thumbnails).unwrap();

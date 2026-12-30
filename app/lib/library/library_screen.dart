@@ -6,7 +6,7 @@ import '../api/shady_api.dart';
 import '../brand_mark.dart';
 import '../editor/editor_screen.dart';
 import '../models/library.dart';
-import 'edited_thumbnail.dart';
+import 'queued_thumbnail.dart';
 
 /// Grid of photos in one library, with a picker when several libraries are configured.
 class LibraryScreen extends StatefulWidget {
@@ -33,7 +33,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
   /// Bumped on every library switch so late responses for the old one are ignored.
   int _generation = 0;
 
-  final _editedThumbnails = ThumbnailQueue();
+  final _thumbnails = ThumbnailQueue();
 
   @override
   void initState() {
@@ -189,7 +189,7 @@ class _LibraryScreenState extends State<LibraryScreen> {
           editedUrl: version == null
               ? null
               : widget.api.thumbnailUrl(_library!.id, asset.id, edit: version),
-          queue: _editedThumbnails,
+          queue: _thumbnails,
           asset: asset,
           onTap: () => _open(index),
         );
@@ -226,15 +226,13 @@ class _Thumbnail extends StatelessWidget {
           fit: StackFit.expand,
           children: [
             ColoredBox(color: scheme.surfaceContainerHighest),
-            Image.network(
-              url,
-              fit: BoxFit.cover,
-              cacheWidth: thumbnailCacheWidth,
-              excludeFromSemantics: true,
-              errorBuilder: (_, __, ___) =>
-                  Icon(Icons.broken_image_outlined, color: scheme.onSurfaceVariant),
+            QueuedThumbnail(
+              url: url,
+              queue: queue,
+              failed: Icon(Icons.broken_image_outlined, color: scheme.onSurfaceVariant),
             ),
-            EditedThumbnail(url: editedUrl, queue: queue),
+            // On top of the original, which stays visible until this has loaded and if it fails.
+            QueuedThumbnail(url: editedUrl, queue: queue),
             if (asset.edited)
               Positioned(
                 top: 6,

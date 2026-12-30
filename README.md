@@ -15,7 +15,7 @@ A simple, self-hosted photo editor: a lightweight Lightroom replacement. It runs
 - **Detail:** sharpness and radius
 - **Crop & rotate:** free or fixed-aspect crop, 90° rotation, flips, straighten
 - **Camera RAW** (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2 and more), decoded on the server
-- **Export** to JPEG, PNG, WebP (lossless) or TIFF at full resolution
+- **Export** to JPEG, PNG, WebP (lossless) or TIFF at full resolution, with the photo's EXIF metadata
 - Undo/redo and autosave; hold the photo to compare with the original; reset any slider on its own
 - One interface that adapts to desktop and phone
 - **Libraries** (read-only): a folder on the server, and [Immich](https://immich.app)

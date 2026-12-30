@@ -5,29 +5,33 @@
 //! saturation are preserved.
 
 use crate::image::{luminance, Image};
+use crate::parallel::for_each_band;
 use crate::recipe::Light;
 
 const GAMMA: f32 = 2.2;
 
-pub(crate) fn apply(img: &mut Image, light: &Light) {
+pub(crate) fn apply(img: &mut Image, light: &Light, threads: usize) {
     let gain = 2f32.powf(light.exposure);
     let curve = ToneCurve::new(light);
 
-    for p in img.pixels_mut() {
-        let mut q = [p[0] * gain, p[1] * gain, p[2] * gain];
-        if !curve.is_identity {
-            let lum = luminance(q);
-            let new_lum = curve.map_luminance(lum);
-            if lum > 1e-6 {
-                let scale = new_lum / lum;
-                q = [q[0] * scale, q[1] * scale, q[2] * scale];
-            } else {
-                // Pure black has no colour to preserve; a lifted black becomes neutral grey.
-                q = [new_lum; 3];
+    let width = img.width() as usize;
+    for_each_band(img.pixels_mut(), width, threads, |_, band| {
+        for p in band {
+            let mut q = [p[0] * gain, p[1] * gain, p[2] * gain];
+            if !curve.is_identity {
+                let lum = luminance(q);
+                let new_lum = curve.map_luminance(lum);
+                if lum > 1e-6 {
+                    let scale = new_lum / lum;
+                    q = [q[0] * scale, q[1] * scale, q[2] * scale];
+                } else {
+                    // Pure black has no colour to preserve; a lifted black becomes neutral grey.
+                    q = [new_lum; 3];
+                }
             }
+            *p = q;
         }
-        *p = q;
-    }
+    });
 }
 
 struct ToneCurve {
@@ -91,7 +95,7 @@ mod tests {
 
     fn apply_to(v: f32, light: &Light) -> f32 {
         let mut img = grey(v);
-        apply(&mut img, light);
+        apply(&mut img, light, 1);
         img.pixels()[0][0]
     }
 
@@ -99,7 +103,7 @@ mod tests {
     fn identity_leaves_pixels_untouched() {
         let mut img = Image::new(2, 1, vec![[0.1, 0.5, 0.9], [0.0, 1.0, 0.25]]);
         let before = img.clone();
-        apply(&mut img, &Light::default());
+        apply(&mut img, &Light::default(), 1);
         assert_eq!(img, before);
     }
 
@@ -152,7 +156,7 @@ mod tests {
             ..Light::default()
         };
         let mut img = Image::filled(1, 1, [0.1, 0.2, 0.05]);
-        apply(&mut img, &light);
+        apply(&mut img, &light, 1);
         let p = img.pixels()[0];
         assert!((p[1] / p[0] - 2.0).abs() < 1e-4);
         assert!((p[2] / p[0] - 0.5).abs() < 1e-4);
@@ -166,7 +170,7 @@ mod tests {
         };
         let p = {
             let mut img = grey(0.0);
-            apply(&mut img, &light);
+            apply(&mut img, &light, 1);
             img.pixels()[0]
         };
         assert!(p[0] > 0.0 && p[0] == p[1] && p[1] == p[2]);

@@ -11,6 +11,7 @@ mod color;
 mod detail;
 mod geometry;
 mod image;
+mod parallel;
 mod pipeline;
 mod recipe;
 mod resize;

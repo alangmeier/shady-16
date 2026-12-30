@@ -7,7 +7,7 @@ use shady_core::{render, resize_to_fit, Image, Recipe, RenderOptions};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 
 use crate::auth::Access;
-use crate::config::Config;
+use crate::config::{Config, MAX_RENDER_THREADS};
 use crate::error::{AppError, AppResult};
 use crate::imaging::{self, DecodeError, Format};
 use crate::library::{Blob, Library};
@@ -25,6 +25,8 @@ pub struct AppState {
     pub store: EditStore,
     pub access: Arc<Access>,
     pub thumbs: ThumbCache,
+    /// Threads one render may use, at least 1.
+    pub render_threads: usize,
     preview_source_size: u32,
     max_megapixels: u32,
     sources: Mutex<VecDeque<(String, Arc<Image>)>>,
@@ -87,16 +89,21 @@ impl AppState {
             .iter()
             .map(Library::from_config)
             .collect::<anyhow::Result<Vec<_>>>()?;
-        let workers = std::thread::available_parallelism().map_or(2, |n| n.get().clamp(1, 4));
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        let render_threads = match config.server.render_threads {
+            0 => cores.min(MAX_RENDER_THREADS),
+            n => n,
+        };
         Ok(Self {
             libraries,
             store: EditStore::new(&config.server.data_dir),
             access: Arc::new(Access::from_config(&config.server)),
             thumbs: ThumbCache::new(&config.server.data_dir, config.server.thumbnail_cache_mb),
+            render_threads,
             preview_source_size: config.server.preview_source_size,
             max_megapixels: config.server.max_megapixels,
             sources: Mutex::new(VecDeque::new()),
-            slots: Slots::new(workers, MAX_WAITING),
+            slots: Slots::new(cores.min(4), MAX_WAITING),
         })
     }
 
@@ -125,8 +132,8 @@ impl AppState {
         if let Some(img) = self.cached_source(&key) {
             return Ok(img);
         }
-        let size = self.preview_source_size;
-        let resize = move |full: Image| resize_to_fit(&full, size);
+        let (size, threads) = (self.preview_source_size, self.render_threads);
+        let resize = move |full: Image| resize_to_fit(&full, size, threads);
         let (working, _) = self.with_original_in(slot, library, asset, resize).await?;
         let working = Arc::new(working);
 
@@ -181,11 +188,15 @@ impl AppState {
         let recipe = edit.map(|e| Recipe::from(&e.recipe));
         // Right after editing, the working copy is still there and saves decoding the original.
         let working = edit.and_then(|_| self.cached_source(&source_key(library, &version)));
+        let threads = self.render_threads;
         let make = move |source: &Image| {
-            let max_size = Some(THUMBNAIL_SIZE);
+            let options = RenderOptions {
+                max_size: Some(THUMBNAIL_SIZE),
+                threads,
+            };
             let small = match recipe {
-                Some(recipe) => render(source, &recipe, &RenderOptions { max_size }),
-                None => resize_to_fit(source, THUMBNAIL_SIZE),
+                Some(recipe) => render(source, &recipe, &options),
+                None => resize_to_fit(source, THUMBNAIL_SIZE, threads),
             };
             imaging::encode(&small, Format::Jpeg, 80)
         };
@@ -328,6 +339,18 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn render_threads_default_to_one_per_core() {
+        let cores = std::thread::available_parallelism().map_or(2, |n| n.get());
+        for (configured, expected) in [(0, cores.min(MAX_RENDER_THREADS)), (1, 1), (3, 3)] {
+            let (_dir, state) = state(ServerConfig {
+                render_threads: configured,
+                ..ServerConfig::default()
+            });
+            assert_eq!(state.render_threads, expected);
+        }
+    }
+
+    #[tokio::test]
     async fn a_removed_thumbnail_is_rendered_again() {
         let (dir, state) = state(ServerConfig::default());
         let library = state.library("p").unwrap();
@@ -371,6 +394,41 @@ mod tests {
         std::fs::remove_dir_all(&thumbnails).unwrap();
         state.sources.lock().unwrap().clear();
         assert!(thumbnail().await.is_err());
+    }
+
+    /// The thumbnails of a photo with fine detail: the original, then with an edit applied.
+    async fn detailed_thumbnails(server: ServerConfig) -> [Vec<u8>; 2] {
+        let (dir, state) = state(server);
+        let pixels = (0..1_500_000u32)
+            .map(|i| [7, 11, 13].map(|n| (i.wrapping_mul(n * 2_654_435) >> 16) as f32 / 65536.0))
+            .collect();
+        let png = imaging::encode(&Image::new(1500, 1000, pixels), Format::Png, 100).unwrap();
+        std::fs::write(dir.path().join("a.png"), png).unwrap();
+        let library = state.library("p").unwrap();
+        let id = first_id(library).await;
+        let mut recipe = RecipeDto::default();
+        recipe.geometry.straighten = 3.0;
+        recipe.light.contrast = 40.0;
+        recipe.color.saturation = 30.0;
+        recipe.detail.sharpness = 80.0;
+        let edit = state.store.put("p", &id, "a.png", &recipe).await.unwrap();
+        let original = state.thumbnail(library, &id, None).await.unwrap();
+        let edited = state.thumbnail(library, &id, Some(&edit)).await.unwrap();
+        [original.bytes, edited.bytes]
+    }
+
+    #[tokio::test]
+    async fn render_threads_do_not_change_thumbnails() {
+        let thumbnails = |render_threads| {
+            detailed_thumbnails(ServerConfig {
+                render_threads,
+                ..ServerConfig::default()
+            })
+        };
+        let single = thumbnails(1).await;
+        assert!(single[0] != single[1], "the edit must show");
+        // Not assert_eq: it would print every byte.
+        assert!(thumbnails(4).await == single);
     }
 
     #[tokio::test]

@@ -7,6 +7,9 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
+/// Largest `render_threads`. Generous for one photo, and it catches typos.
+pub const MAX_RENDER_THREADS: usize = 64;
+
 #[derive(Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Config {
@@ -33,6 +36,8 @@ pub struct ServerConfig {
     pub preview_source_size: u32,
     /// Largest photo to open, in millions of pixels. Bounds the memory one photo can take.
     pub max_megapixels: u32,
+    /// Most threads one photo is rendered with. 0 means one per CPU core.
+    pub render_threads: usize,
     /// Size limit of the thumbnail cache in `data_dir`. 0 turns it off.
     pub thumbnail_cache_mb: u32,
     /// Browser origins allowed to call the API from another site (e.g. `flutter run` during
@@ -50,6 +55,7 @@ impl Default for ServerConfig {
             allowed_hosts: Vec::new(),
             preview_source_size: 2560,
             max_megapixels: 200,
+            render_threads: 0,
             thumbnail_cache_mb: 256,
             cors_origins: Vec::new(),
         }
@@ -157,6 +163,9 @@ impl Config {
         if self.server.max_megapixels == 0 {
             bail!("server.max_megapixels must be at least 1");
         }
+        if self.server.render_threads > MAX_RENDER_THREADS {
+            bail!("server.render_threads must be at most {MAX_RENDER_THREADS}");
+        }
         Ok(())
     }
 }
@@ -185,6 +194,19 @@ mod tests {
         let config: Config = toml::from_str(text).unwrap();
         config.validate().unwrap();
         assert_eq!(config.libraries.len(), 2);
+    }
+
+    #[test]
+    fn rejects_too_many_render_threads() {
+        let parse = |threads: usize| -> Config {
+            let text = format!(
+                "[server]\nrender_threads = {threads}\n\
+                 [[library]]\nkind = \"folder\"\nid = \"a\"\npath = \"/x\""
+            );
+            toml::from_str(&text).unwrap()
+        };
+        assert!(parse(MAX_RENDER_THREADS).validate().is_ok());
+        assert!(parse(MAX_RENDER_THREADS + 1).validate().is_err());
     }
 
     #[test]

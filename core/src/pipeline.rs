@@ -12,6 +12,9 @@ pub struct RenderOptions {
     /// Longest side of the output in pixels. `None` renders at full resolution (exports).
     /// With a limit, the source is downscaled first, so previews stay fast.
     pub max_size: Option<u32>,
+    /// Most threads to use, the calling one included. `0` and `1` both mean only the calling
+    /// thread. The result is the same for any number.
+    pub threads: usize,
 }
 
 /// Applies `recipe` to `source` and returns the edited image. `source` is never modified.
@@ -20,6 +23,7 @@ pub struct RenderOptions {
 /// light, colour, sharpening.
 pub fn render(source: &Image, recipe: &Recipe, options: &RenderOptions) -> Image {
     let recipe = recipe.sanitized();
+    let threads = options.threads;
     let source_side = source.width().max(source.height());
 
     let working = match options.max_size {
@@ -27,24 +31,25 @@ pub fn render(source: &Image, recipe: &Recipe, options: &RenderOptions) -> Image
             let full_side = full_output_side(source, &recipe);
             let scale = (max as f32 / full_side as f32).min(1.0);
             let side = ((source_side as f32 * scale).ceil() as u32).max(1);
-            resize_to_fit(source, side)
+            resize_to_fit(source, side, threads)
         }
-        None => source.clone(),
+        None => source.copy(threads),
     };
     // Sharpening radius is defined on the full-size image; shrink it with the preview.
     let scale = working.width().max(working.height()) as f32 / source_side as f32;
 
-    let mut img = geometry::apply(working, &recipe.geometry);
-    tone::apply(&mut img, &recipe.light);
-    color::apply(&mut img, &recipe.color);
+    let mut img = geometry::apply(working, &recipe.geometry, threads);
+    tone::apply(&mut img, &recipe.light, threads);
+    color::apply(&mut img, &recipe.color, threads);
     detail::sharpen(
         &mut img,
         recipe.detail.sharpness,
         recipe.detail.sharpen_radius * scale,
+        threads,
     );
 
     match options.max_size {
-        Some(max) => resize_to_fit(&img, max),
+        Some(max) => resize_to_fit(&img, max, threads),
         None => img,
     }
 }
@@ -92,6 +97,7 @@ mod tests {
             &Recipe::default(),
             &RenderOptions {
                 max_size: Some(100),
+                ..RenderOptions::default()
             },
         );
         assert_eq!((out.width(), out.height()), (100, 75));
@@ -112,6 +118,7 @@ mod tests {
             &recipe,
             &RenderOptions {
                 max_size: Some(200),
+                ..RenderOptions::default()
             },
         );
         // The crop is 200x150 at full size, so the preview can show it 1:1.
@@ -150,7 +157,14 @@ mod tests {
             width: 0.0,
             height: f32::NAN,
         });
-        let out = render(&src, &recipe, &RenderOptions { max_size: Some(1) });
+        let out = render(
+            &src,
+            &recipe,
+            &RenderOptions {
+                max_size: Some(1),
+                ..RenderOptions::default()
+            },
+        );
         assert!(out.width() >= 1 && out.height() >= 1);
         assert!(out.to_srgb8().len() == out.width() as usize * out.height() as usize * 3);
     }
@@ -165,5 +179,93 @@ mod tests {
         recipe.geometry.quarter_turns = 1;
         let out = render(&src, &recipe, &RenderOptions::default());
         assert_eq!((out.width(), out.height()), (1, 1));
+    }
+
+    /// Deterministic noise, with some values outside `0.0..=1.0`.
+    fn noise(w: u32, h: u32) -> Image {
+        let mut state = 1u32;
+        let mut next = || {
+            state = state.wrapping_mul(1_664_525).wrapping_add(1_013_904_223);
+            (state >> 16) as f32 / 65536.0 * 1.2 - 0.05
+        };
+        let pixels = (0..w * h).map(|_| [next(), next(), next()]).collect();
+        Image::new(w, h, pixels)
+    }
+
+    /// A recipe in which every stage and every slider does something.
+    fn everything() -> Recipe {
+        use crate::recipe::{Color, Detail, Geometry, Light};
+        Recipe {
+            light: Light {
+                exposure: 0.4,
+                contrast: 30.0,
+                highlights: -40.0,
+                shadows: 35.0,
+                whites: 10.0,
+                blacks: -15.0,
+            },
+            color: Color {
+                temperature: 20.0,
+                tint: -10.0,
+                vibrance: 30.0,
+                saturation: 15.0,
+            },
+            detail: Detail {
+                sharpness: 70.0,
+                sharpen_radius: 1.7,
+            },
+            geometry: Geometry {
+                quarter_turns: 1,
+                flip_horizontal: true,
+                flip_vertical: false,
+                straighten: 3.3,
+                crop: Some(Crop {
+                    x: 0.05,
+                    y: 0.1,
+                    width: 0.9,
+                    height: 0.85,
+                }),
+            },
+        }
+    }
+
+    fn assert_threads_do_not_matter(src: &Image, recipe: &Recipe, max_size: Option<u32>) {
+        let run = |threads| render(src, recipe, &RenderOptions { max_size, threads });
+        let bits =
+            |img: &Image| -> Vec<_> { img.pixels().iter().map(|p| p.map(f32::to_bits)).collect() };
+        let single = run(1);
+        for threads in [0, 2, 3, 7, 64] {
+            let out = run(threads);
+            assert_eq!(
+                (out.width(), out.height()),
+                (single.width(), single.height())
+            );
+            // Not assert_eq: it would print every pixel.
+            assert!(
+                bits(&out) == bits(&single),
+                "{threads} threads, {max_size:?}, {}x{}",
+                src.width(),
+                src.height()
+            );
+        }
+    }
+
+    #[test]
+    fn threads_do_not_change_a_single_bit() {
+        // Large enough that every stage really uses several threads.
+        let src = noise(1201, 803);
+        for max_size in [None, Some(701)] {
+            assert_threads_do_not_matter(&src, &everything(), max_size);
+            assert_threads_do_not_matter(&src, &Recipe::default(), max_size);
+        }
+    }
+
+    #[test]
+    fn threads_do_not_change_tiny_or_narrow_images() {
+        for (w, h) in [(1, 1), (2, 1), (1, 3), (5, 7), (100_003, 1), (3, 50_001)] {
+            for max_size in [None, Some(1), Some(64)] {
+                assert_threads_do_not_matter(&noise(w, h), &everything(), max_size);
+            }
+        }
     }
 }

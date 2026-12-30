@@ -35,7 +35,7 @@ pub struct AppState {
 
 /// Bounds concurrent decodes and renders, which are memory-heavy, and how many wait for one.
 /// Background work (thumbnails) leaves a slot free, so a photo someone opens never waits behind
-/// a gallery page. With a single slot, it waits for at most one thumbnail.
+/// a gallery page. With a single slot, each `take` waits for at most one thumbnail.
 struct Slots {
     running: Arc<Semaphore>,
     /// Background work holds one of these too, and queues here rather than for `running`.

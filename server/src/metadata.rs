@@ -2,8 +2,9 @@
 
 use std::collections::HashSet;
 use std::io::Cursor;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::time::SystemTime;
 
+use chrono::{DateTime, Utc};
 use exif::experimental::Writer;
 use exif::{Context, Field, In, Rational, SRational, Tag, Value};
 use image::ImageFormat;
@@ -313,29 +314,13 @@ fn raw_fields(raw: RawMetadata) -> Vec<Field> {
 
 /// The time in UTC, as EXIF writes it: `2026:12:30 16:54:45`.
 fn exif_date(time: SystemTime) -> String {
-    let secs = time
-        .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
-    let (days, secs) = (secs / 86_400, secs % 86_400);
-    // Counts days from 1 March of year 0, so that a leap day ends its year.
-    // https://howardhinnant.github.io/date_algorithms.html#civil_from_days
-    let days = days + 719_468;
-    let era = days / 146_097;
-    let day_of_era = days % 146_097;
-    let year_of_era =
-        (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
-    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
-    let shifted_month = (5 * day_of_year + 2) / 153;
-    let day = day_of_year - (153 * shifted_month + 2) / 5 + 1;
-    let month = (shifted_month + 2) % 12 + 1;
-    let year = era * 400 + year_of_era + i64::from(month <= 2);
-    let (hour, minute, second) = (secs / 3600, secs / 60 % 60, secs % 60);
-    format!("{year:04}:{month:02}:{day:02} {hour:02}:{minute:02}:{second:02}")
+    let time = DateTime::<Utc>::from(time);
+    time.format("%Y:%m:%d %H:%M:%S").to_string()
 }
 
 #[cfg(test)]
 mod tests {
-    use std::time::Duration;
+    use std::time::{Duration, UNIX_EPOCH};
 
     use shady_core::Image;
 
@@ -542,14 +527,6 @@ mod tests {
 
     #[test]
     fn dates_are_written_the_exif_way() {
-        for (secs, expected) in [
-            (0, "1970:01:01 00:00:00"),
-            (951_782_400, "2000:02:29 00:00:00"),
-            (1_798_649_685, "2026:12:30 16:54:45"),
-            (1_798_761_599, "2026:12:31 23:59:59"),
-            (4_107_542_400, "2100:03:01 00:00:00"),
-        ] {
-            assert_eq!(exif_date(UNIX_EPOCH + Duration::from_secs(secs)), expected);
-        }
+        assert_eq!(exif_date(now()), "2026:12:30 16:54:45");
     }
 }

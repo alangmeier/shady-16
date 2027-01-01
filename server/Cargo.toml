@@ -18,6 +18,7 @@ shady-core = { path = "../core" }
 anyhow = "1"
 axum = "0.8"
 base64 = "0.23"
+chrono = { version = "0.4", default-features = false, features = ["std"] }
 image = { version = "0.25.6", default-features = false, features = ["jpeg", "png", "webp", "tiff"] }
 ipnet = "2"
 rawler = "0.8"
@@ -31,6 +32,7 @@ toml = "1.2"
 tower-http = { version = "0.7", features = ["fs", "cors", "set-header", "trace"] }
 tracing = "0.1"
 tracing-subscriber = { version = "0.3", features = ["env-filter"] }
+kamadak-exif = "0.6"
 
 [dev-dependencies]
 tempfile = "3"

@@ -1,6 +1,7 @@
 //! HTTP API. All routes live under `/api`; see docs/api.md.
 
 use std::sync::Arc;
+use std::time::SystemTime;
 
 use axum::extract::{Path, Query, Request, State};
 use axum::http::{header, HeaderValue, Method, StatusCode};
@@ -339,6 +340,9 @@ struct ExportRequest {
     format: Format,
     /// JPEG quality, 1..=100. Default 92.
     quality: Option<u8>,
+    /// Leaves the place where the photo was taken out of the file's metadata.
+    #[serde(default)]
+    remove_location: bool,
 }
 
 /// Renders at full resolution and returns the file as a download. The original is untouched.
@@ -365,9 +369,12 @@ async fn export(
         threads: state.render_threads,
     };
     let (bytes, name) = state
-        .with_original(lib, &asset, move |source| {
+        .with_original(lib, &asset, move |source, metadata| {
             let out = render(&source, &recipe, &options);
-            imaging::encode(&out, format, quality)
+            let (width, height) = (out.width(), out.height());
+            let now = SystemTime::now();
+            let fields = metadata.for_export(width, height, now, body.remove_location);
+            imaging::encode_with_exif(&out, format, quality, &fields)
         })
         .await?;
 
@@ -414,11 +421,13 @@ mod tests {
 
     use axum::body::Body;
     use axum::extract::ConnectInfo;
+    use exif::{Tag, Value};
     use tower::ServiceExt;
 
     use super::*;
     use crate::config::{Config, LibraryConfig};
     use crate::error::AppError;
+    use crate::metadata::field;
 
     #[test]
     fn export_names_are_header_safe() {
@@ -686,6 +695,41 @@ mod tests {
     /// Base64 of `a.png`.
     const EDIT: &str = "/YS5wbmc/edit";
     const THUMBNAIL: &str = "/YS5wbmc/thumbnail";
+
+    #[tokio::test]
+    async fn an_export_leaves_out_the_location_when_asked() {
+        let (dir, app) = one_photo();
+        let photo = shady_core::Image::filled(60, 40, [0.2; 3]);
+        let ascii = |s: &str| Value::Ascii(vec![s.into()]);
+        let original = imaging::encode_with_exif(
+            &photo,
+            Format::Jpeg,
+            90,
+            &[
+                field(Tag::Make, ascii("Canon")),
+                field(Tag::GPSLatitudeRef, ascii("N")),
+            ],
+        );
+        std::fs::remove_file(dir.path().join("a.png")).unwrap();
+        std::fs::write(dir.path().join("b.jpg"), original.unwrap()).unwrap();
+        let list = call_json(&app, Method::GET, "", "").await;
+        let path = format!("/{}/export", list["assets"][0]["id"].as_str().unwrap());
+
+        for (body, has_location) in [
+            (r#"{"recipe": {"geometry": {"quarter_turns": 1}}}"#, true),
+            (r#"{"format": "png", "remove_location": true}"#, false),
+        ] {
+            let (_, bytes) = call(&app, Method::POST, &path, body).await;
+            let exif = exif::Reader::new()
+                .read_from_container(&mut std::io::Cursor::new(&bytes))
+                .unwrap();
+            let get = |tag| exif.get_field(tag, exif::In::PRIMARY);
+            assert!(get(Tag::Make).is_some());
+            assert_eq!(get(Tag::GPSLatitudeRef).is_some(), has_location);
+            let width = get(Tag::PixelXDimension).unwrap().value.get_uint(0);
+            assert_eq!(width, Some(if has_location { 40 } else { 60 }));
+        }
+    }
 
     #[tokio::test]
     async fn the_edit_version_follows_the_saved_edit() {

@@ -2,9 +2,10 @@
 
 use std::io::Cursor;
 
+use exif::experimental::Writer;
+use exif::{Field, In, Tag, Value};
 use image::codecs::jpeg::JpegEncoder;
 use image::codecs::png::PngEncoder;
-use image::codecs::tiff::TiffEncoder;
 use image::codecs::webp::WebPEncoder;
 use image::metadata::Orientation;
 use image::{
@@ -19,6 +20,8 @@ use rawler::rawsource::RawSource;
 use rawler::tags::TiffCommonTag;
 use serde::Deserialize;
 use shady_core::{resize_to_fit, srgb8_to_fit, Image};
+
+use crate::metadata::{field, to_exif_block};
 
 /// Formats Shady 16 can export.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -216,22 +219,66 @@ fn check_ifd_size(ifd: &IFD, max_megapixels: u32) -> Result<(), DecodeError> {
         .try_for_each(|sub| check_ifd_size(sub, max_megapixels))
 }
 
-/// Encodes to `format`. `quality` (1..=100) only affects JPEG.
+/// Encodes to `format`, without metadata. `quality` (1..=100) only affects JPEG.
 pub fn encode(img: &Image, format: Format, quality: u8) -> anyhow::Result<Vec<u8>> {
-    let (w, h) = (img.width(), img.height());
-    let pixels = img.to_srgb8();
-    let color = ExtendedColorType::Rgb8;
+    encode_with_exif(img, format, quality, &[])
+}
+
+/// Like [`encode`], with these EXIF fields in the file.
+pub fn encode_with_exif(
+    img: &Image,
+    format: Format,
+    quality: u8,
+    fields: &[Field],
+) -> anyhow::Result<Vec<u8>> {
     let mut out = Vec::new();
     match format {
-        Format::Jpeg => JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100))
-            .write_image(&pixels, w, h, color)?,
-        Format::Png => PngEncoder::new(&mut out).write_image(&pixels, w, h, color)?,
-        Format::Webp => WebPEncoder::new_lossless(&mut out).write_image(&pixels, w, h, color)?,
-        Format::Tiff => {
-            TiffEncoder::new(Cursor::new(&mut out)).write_image(&pixels, w, h, color)?
-        }
+        Format::Jpeg => write(
+            JpegEncoder::new_with_quality(&mut out, quality.clamp(1, 100)),
+            img,
+            fields,
+        )?,
+        Format::Png => write(PngEncoder::new(&mut out), img, fields)?,
+        Format::Webp => write(WebPEncoder::new_lossless(&mut out), img, fields)?,
+        Format::Tiff => out = encode_tiff(img, fields)?,
     }
     Ok(out)
+}
+
+fn write(mut encoder: impl ImageEncoder, img: &Image, fields: &[Field]) -> anyhow::Result<()> {
+    if !fields.is_empty() {
+        encoder.set_exif_metadata(to_exif_block(fields)?)?;
+    }
+    let color = ExtendedColorType::Rgb8;
+    encoder.write_image(&img.to_srgb8(), img.width(), img.height(), color)?;
+    Ok(())
+}
+
+/// An uncompressed TIFF. Its metadata is not a block of its own but part of the file's directory,
+/// so the EXIF writer writes the pixels as well.
+fn encode_tiff(img: &Image, fields: &[Field]) -> anyhow::Result<Vec<u8>> {
+    const ROWS_PER_STRIP: u32 = 64;
+    let pixels = img.to_srgb8();
+    let strip_len = img.width() as usize * 3 * ROWS_PER_STRIP as usize;
+    let strips: Vec<&[u8]> = pixels.chunks(strip_len).collect();
+    let layout = [
+        field(Tag::ImageWidth, Value::Long(vec![img.width()])),
+        field(Tag::ImageLength, Value::Long(vec![img.height()])),
+        field(Tag::BitsPerSample, Value::Short(vec![8; 3])),
+        field(Tag::Compression, Value::Short(vec![1])), // None
+        field(Tag::PhotometricInterpretation, Value::Short(vec![2])), // RGB
+        field(Tag::SamplesPerPixel, Value::Short(vec![3])),
+        field(Tag::RowsPerStrip, Value::Long(vec![ROWS_PER_STRIP])),
+    ];
+    let mut writer = Writer::new();
+    layout
+        .iter()
+        .chain(fields)
+        .for_each(|f| writer.push_field(f));
+    writer.set_strips(&strips, In::PRIMARY);
+    let mut out = Cursor::new(Vec::with_capacity(pixels.len() + 4096));
+    writer.write(&mut out, true)?;
+    Ok(out.into_inner())
 }
 
 #[cfg(test)]

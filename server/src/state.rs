@@ -11,6 +11,7 @@ use crate::config::{Config, MAX_RENDER_THREADS};
 use crate::error::{AppError, AppResult};
 use crate::imaging::{self, DecodeError, Decoded, Format};
 use crate::library::{Blob, Library};
+use crate::metadata::Metadata;
 use crate::store::{EditFile, EditStore};
 use crate::thumbs::{ThumbCache, ThumbKey};
 
@@ -160,8 +161,10 @@ impl AppState {
             return Ok(img);
         }
         let (size, threads) = (self.preview_source_size, self.render_threads);
-        let resize = move |full: Decoded| full.to_fit(size, threads);
-        let (working, _) = self.with_original_in(slot, library, asset, resize).await?;
+        let resize = move |full: Decoded, _| full.to_fit(size, threads);
+        let (working, _) = self
+            .with_original_in(slot, library, asset, |_| None, resize)
+            .await?;
         let working = Arc::new(working);
 
         let mut cache = self.sources.lock().unwrap();
@@ -171,16 +174,17 @@ impl AppState {
         Ok(working)
     }
 
-    /// Runs `work` on the photo in full resolution. Also returns its file name.
+    /// Runs `work` on the photo in full resolution and its metadata. Also returns its file name.
     pub async fn with_original<T: Send + 'static>(
         &self,
         library: &Library,
         asset: &str,
-        work: impl FnOnce(Image) -> T + Send + 'static,
+        work: impl FnOnce(Image, Metadata) -> T + Send + 'static,
     ) -> AppResult<(T, String)> {
         let slot = self.slots.take().await?;
-        let work = move |full: Decoded| work(full.into_image());
-        self.with_original_in(slot, library, asset, work).await
+        let work = move |full: Decoded, metadata| work(full.into_image(), metadata);
+        self.with_original_in(slot, library, asset, Metadata::read, work)
+            .await
     }
 
     /// A thumbnail of the original, or of the photo with `edit` applied. Uses the library's own
@@ -228,13 +232,15 @@ impl AppState {
                 slot.run(work).await?.1?
             }
             (recipe, _) => {
-                let work = move |full: Decoded| {
+                let work = move |full: Decoded, _| {
                     encode(match recipe {
                         Some(recipe) => render(&full.into_image(), &recipe, &options),
                         None => full.to_fit(THUMBNAIL_SIZE, threads),
                     })
                 };
-                self.with_original_in(slot, library, asset, work).await?.0?
+                self.with_original_in(slot, library, asset, |_| None, work)
+                    .await?
+                    .0?
             }
         };
         self.thumbs.put(&key, &bytes).await;
@@ -261,31 +267,36 @@ impl AppState {
 
     /// Fetches, decodes and uses the original within one slot, so that neither the file nor the
     /// decoded photo is in memory without one. Falls back to the library's rendition when the
-    /// original's format is not supported (for example HEIC in Immich).
+    /// original's format is not supported (for example HEIC in Immich). `read` gets the metadata
+    /// from the original file, or from the rendition if there is none.
     async fn with_original_in<T: Send + 'static>(
         &self,
         slot: Slot,
         library: &Library,
         asset: &str,
-        work: impl FnOnce(Decoded) -> T + Send + 'static,
+        read: fn(&[u8]) -> Option<Metadata>,
+        work: impl FnOnce(Decoded, Metadata) -> T + Send + 'static,
     ) -> AppResult<(T, String)> {
         let max = self.max_megapixels;
         let (original, name) = library.original(asset).await?;
-        let (mut slot, mut decoded) = slot
-            .run(move || imaging::decode(&original.bytes, max))
-            .await?;
+        let decode = move |blob: Blob| match imaging::decode(&blob.bytes, max) {
+            Err(e @ DecodeError::TooLarge { .. }) => (Err(e), None),
+            decoded => (decoded, read(&blob.bytes)),
+        };
+        let (mut slot, (mut decoded, mut metadata)) = slot.run(move || decode(original)).await?;
         if let Err(error @ DecodeError::Unsupported(_)) = &decoded {
             if let Some(fallback) = library.fallback_source(asset).await? {
                 tracing::info!("{name}: original not decodable ({error}); using library rendition");
                 let second;
-                (slot, second) = slot
-                    .run(move || imaging::decode(&fallback.bytes, max))
-                    .await?;
-                decoded = second.or(decoded);
+                (slot, second) = slot.run(move || decode(fallback)).await?;
+                decoded = second.0.or(decoded);
+                metadata = metadata.or(second.1);
             }
         }
         let img = decoded.map_err(|e| AppError::UnsupportedImage(format!("{name}: {e}")))?;
-        let (_, out) = slot.run(move || work(img)).await?;
+        let (_, out) = slot
+            .run(move || work(img, metadata.unwrap_or_default()))
+            .await?;
         Ok((out, name))
     }
 }
@@ -504,7 +515,7 @@ mod tests {
         let errors = [
             state.thumbnail(library, &id, None).await.err(),
             state.working_copy(library, &id).await.err(),
-            state.with_original(library, &id, drop).await.err(),
+            state.with_original(library, &id, |_, _| ()).await.err(),
         ];
         for error in errors {
             let error = error.unwrap().to_string();

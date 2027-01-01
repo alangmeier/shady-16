@@ -1,6 +1,6 @@
 # server (shady-server, binary `shady`)
 
-axum + tokio. Modules: `api` (routes), `library/` (adapters), `store` (edit sidecars), `auth` (token and `Host` checks), `token_limit` (slows down wrong tokens), `client` (client address, trusted proxies), `state` (caches, thumbnails, decode), `thumbs` (thumbnail files), `imaging` (codecs), `recipe_dto` (stable JSON), `config`.
+axum + tokio. Modules: `api` (routes), `library/` (adapters), `store` (edit sidecars), `auth` (token and `Host` checks), `token_limit` (slows down wrong tokens), `client` (client address, trusted proxies), `state` (caches, thumbnails, decode), `thumbs` (thumbnail files), `imaging` (codecs), `metadata` (EXIF of exports), `recipe_dto` (stable JSON), `config`.
 
 - **Adapters are read-only.** `Library` exposes list, original, thumbnail, fallback source and version, and nothing that writes. Add an adapter as a new module plus a variant and match arms in `library/mod.rs`.
 - **Asset ids are untrusted input.** Folder ids must resolve inside the root, symlinks included; Immich ids must look like UUIDs. Keep the tests that prove this.

@@ -483,7 +483,7 @@ mod tests {
         ];
         for make in makes {
             let tiff = photo(Format::Tiff, &[field(Tag::Make, text(make))]);
-            let back = imaging::decode(&tiff, 1).unwrap();
+            let back = imaging::decode(&tiff, 1).unwrap().into_image();
             assert_eq!(back.to_srgb8(), image().to_srgb8(), "{make}");
             let make_kept = shown(&export(&tiff, Format::Jpeg, false), Tag::Make);
             assert_eq!(make_kept, Some(format!("\"{make}\"")));

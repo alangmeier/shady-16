@@ -5,10 +5,11 @@ import 'package:flutter/material.dart';
 /// Decoded width of the grid's thumbnails, in pixels.
 const thumbnailCacheWidth = 360;
 
-/// Runs at most two jobs at a time, in order. The server renders edited thumbnails on demand,
-/// and slow ones must not take the browser's few connections from originals and previews.
+/// Runs a few jobs at a time, in order. The server makes missing thumbnails on demand, which is
+/// slow for large photos, and browsers open only six connections to a server. Without a limit, a
+/// screenful of thumbnails would take them all, and a photo opened meanwhile would have to wait.
 class ThumbnailQueue {
-  static const _limit = 2;
+  static const limit = 4;
 
   final _waiting = <Future<void> Function()>[];
   int _running = 0;
@@ -22,7 +23,7 @@ class ThumbnailQueue {
   }
 
   void _next() {
-    while (_running < _limit && _waiting.isNotEmpty) {
+    while (_running < limit && _waiting.isNotEmpty) {
       final job = _waiting.removeAt(0);
       _running++;
       unawaited(job().whenComplete(() {
@@ -33,22 +34,26 @@ class ThumbnailQueue {
   }
 }
 
-/// The edited thumbnail at [url], or nothing while there is none to show. Lies on top of the
-/// original, which stays visible until this has loaded and when it fails.
-class EditedThumbnail extends StatefulWidget {
-  const EditedThumbnail({super.key, required this.url, required this.queue});
+/// The thumbnail at [url], loaded when its turn in the [queue] comes. Shows nothing until then,
+/// or the previous one if [url] changed.
+class QueuedThumbnail extends StatefulWidget {
+  const QueuedThumbnail({super.key, required this.url, required this.queue, this.failed});
 
-  /// Null when the photo has no edit.
+  /// Null when there is none to show.
   final String? url;
   final ThumbnailQueue queue;
 
+  /// Shown when loading fails and there is no previous thumbnail.
+  final Widget? failed;
+
   @override
-  State<EditedThumbnail> createState() => _EditedThumbnailState();
+  State<QueuedThumbnail> createState() => _QueuedThumbnailState();
 }
 
-class _EditedThumbnailState extends State<EditedThumbnail> {
+class _QueuedThumbnailState extends State<QueuedThumbnail> {
   /// The newest version that has loaded.
   ImageProvider? _shown;
+  bool _failed = false;
   VoidCallback? _leaveQueue;
 
   @override
@@ -58,7 +63,7 @@ class _EditedThumbnailState extends State<EditedThumbnail> {
   }
 
   @override
-  void didUpdateWidget(EditedThumbnail oldWidget) {
+  void didUpdateWidget(QueuedThumbnail oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (widget.url != oldWidget.url) _load();
   }
@@ -72,6 +77,7 @@ class _EditedThumbnailState extends State<EditedThumbnail> {
   void _load() {
     _leaveQueue?.call();
     _leaveQueue = null;
+    _failed = false;
     final url = widget.url;
     if (url == null) {
       _shown = null;
@@ -88,9 +94,9 @@ class _EditedThumbnailState extends State<EditedThumbnail> {
       if (!ok) {
         // Forget the failure, so the photo gets another try when it scrolls back into view.
         unawaited(image.evict());
-      } else if (mounted && widget.url == url) {
-        setState(() => _shown = image);
       }
+      if (!mounted || widget.url != url) return;
+      setState(() => ok ? _shown = image : _failed = true);
     });
   }
 
@@ -108,7 +114,8 @@ class _EditedThumbnailState extends State<EditedThumbnail> {
   @override
   Widget build(BuildContext context) {
     final shown = _shown;
-    if (shown == null) return const SizedBox.shrink();
+    final failed = (_failed ? widget.failed : null) ?? const SizedBox.shrink();
+    if (shown == null) return failed;
     return Image(
       image: shown,
       fit: BoxFit.cover,

@@ -38,11 +38,7 @@ impl Image {
     /// # Panics
     /// If `rgb.len() != width * height * 3`.
     pub fn from_srgb8(width: u32, height: u32, rgb: &[u8]) -> Self {
-        assert_eq!(
-            rgb.len(),
-            width as usize * height as usize * 3,
-            "byte count does not match dimensions"
-        );
+        assert_srgb8_len(width, height, rgb);
         let lut = decode_lut();
         let pixels = rgb
             .as_chunks::<3>()
@@ -127,6 +123,14 @@ impl Image {
     }
 }
 
+pub(crate) fn assert_srgb8_len(width: u32, height: u32, rgb: &[u8]) {
+    assert_eq!(
+        rgb.len(),
+        width as usize * height as usize * 3,
+        "byte count does not match dimensions"
+    );
+}
+
 /// sRGB transfer function, linear -> encoded, for `v` in `0..=1`.
 pub(crate) fn linear_to_srgb(v: f32) -> f32 {
     if v <= 0.003_130_8 {
@@ -147,7 +151,7 @@ pub(crate) fn srgb_to_linear(v: f32) -> f32 {
 
 const ENCODE_LUT_SIZE: usize = 4096;
 
-fn decode_lut() -> &'static [f32; 256] {
+pub(crate) fn decode_lut() -> &'static [f32; 256] {
     static LUT: OnceLock<[f32; 256]> = OnceLock::new();
     LUT.get_or_init(|| std::array::from_fn(|i| srgb_to_linear(i as f32 / 255.0)))
 }

@@ -54,7 +54,25 @@ class EditorController extends ChangeNotifier {
 
   /// Selected key of [cropAspects]; `Free` means no lock.
   String cropAspectName = 'Free';
-  double? get cropAspect => cropAspects[cropAspectName];
+
+  /// Direction the user turned fixed ratios to; null follows the photo.
+  bool? _cropPortrait;
+
+  /// The last crop kept, with its ratio, so reopening it restores the lock.
+  ({CropRect crop, String aspectName, bool? portrait})? _keptCrop;
+
+  /// Whether fixed ratios are applied upright.
+  bool get cropPortrait => _cropPortrait ?? _photoPortrait;
+  bool get _photoPortrait => imageAspect < 1;
+
+  /// Whether the selected ratio has a direction: not `Free` or `1:1`.
+  bool get canTurnCrop => (cropAspects[cropAspectName] ?? 1) != 1;
+
+  /// The locked width / height in pixels, or null for free-form.
+  double? get cropAspect {
+    final ratio = cropAspects[cropAspectName];
+    return ratio != null && cropPortrait ? 1 / ratio : ratio;
+  }
 
   /// Width / height of the current preview, 1 until one has loaded.
   double get imageAspect {
@@ -170,6 +188,11 @@ class EditorController extends ChangeNotifier {
     comparing = false;
     cropping = true;
     draftCrop = _recipe.crop ?? CropRect.full;
+    // The ratio isn't stored with the edit, so a crop from elsewhere opens as free-form.
+    final kept = _keptCrop;
+    final reopened = kept != null && kept.crop == _recipe.crop;
+    cropAspectName = reopened ? kept.aspectName : 'Free';
+    _cropPortrait = reopened ? kept.portrait : null;
     _notify();
     _requestPreview();
   }
@@ -181,13 +204,23 @@ class EditorController extends ChangeNotifier {
 
   void setCropAspect(String name) {
     cropAspectName = name;
-    draftCrop = centeredCrop(cropAspects[name], imageAspect);
+    draftCrop = largestCrop(cropAspect, imageAspect);
+    _notify();
+  }
+
+  /// Swaps a fixed ratio between portrait and landscape, staying near the current crop.
+  void turnCrop() {
+    if (!canTurnCrop) return;
+    final portrait = !cropPortrait;
+    _cropPortrait = portrait == _photoPortrait ? null : portrait;
+    draftCrop = largestCrop(cropAspect, imageAspect, around: draftCrop);
     _notify();
   }
 
   void finishCrop({required bool keep}) {
     cropping = false;
     if (keep) {
+      _keptCrop = (crop: draftCrop, aspectName: cropAspectName, portrait: _cropPortrait);
       apply(_recipe.copyWith(crop: () => draftCrop));
     } else {
       _notify();

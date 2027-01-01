@@ -10,6 +10,7 @@ use image::codecs::webp::WebPEncoder;
 use image::metadata::Orientation;
 use image::{
     DynamicImage, ExtendedColorType, ImageDecoder, ImageEncoder, ImageFormat, ImageReader, Limits,
+    RgbImage,
 };
 use rawler::decoders::RawDecodeParams;
 use rawler::formats::tiff::reader::TiffReader;
@@ -18,7 +19,7 @@ use rawler::imgop::develop::{ProcessingStep, RawDevelop};
 use rawler::rawsource::RawSource;
 use rawler::tags::TiffCommonTag;
 use serde::Deserialize;
-use shady_core::Image;
+use shady_core::{resize_to_fit, srgb8_to_fit, Image};
 
 use crate::metadata::{field, to_exif_block};
 
@@ -83,16 +84,42 @@ fn check_size(width: u64, height: u64, max_megapixels: u32) -> Result<(), Decode
     Ok(())
 }
 
+/// A decoded photo, before the conversion to the core's much larger pixels.
+pub enum Decoded {
+    Srgb8(RgbImage),
+    /// Camera RAW.
+    Linear(Image),
+}
+
+impl Decoded {
+    pub fn into_image(self) -> Image {
+        match self {
+            Self::Srgb8(rgb) => Image::from_srgb8(rgb.width(), rgb.height(), rgb.as_raw()),
+            Self::Linear(img) => img,
+        }
+    }
+
+    /// Same as [`resize_to_fit`] on [`into_image`](Self::into_image), but faster.
+    pub fn to_fit(&self, max_side: u32, threads: usize) -> Image {
+        match self {
+            Self::Srgb8(rgb) => {
+                srgb8_to_fit(rgb.width(), rgb.height(), rgb.as_raw(), max_side, threads)
+            }
+            Self::Linear(img) => resize_to_fit(img, max_side, threads),
+        }
+    }
+}
+
 /// Decodes any supported file of up to `max_megapixels`, camera RAW included, applying its
 /// orientation so the image is upright.
-pub fn decode(bytes: &[u8], max_megapixels: u32) -> Result<Image, DecodeError> {
+pub fn decode(bytes: &[u8], max_megapixels: u32) -> Result<Decoded, DecodeError> {
     // Most RAW formats are TIFF containers, and the TIFF decoder would happily return their
     // small embedded preview. So anything that is not plainly JPEG, PNG or WebP goes to the RAW
     // decoder first, and falls back to the ordinary decoders if it is not a camera file.
     if !is_common_format(bytes) {
         match decode_raw(bytes, max_megapixels) {
             Err(DecodeError::Unsupported(_)) => {}
-            result => return result,
+            result => return result.map(Decoded::Linear),
         }
     }
     decode_common(bytes, max_megapixels)
@@ -107,7 +134,7 @@ fn is_common_format(bytes: &[u8]) -> bool {
 
 /// JPEG, PNG, WebP and TIFF through the `image` crate.
 #[allow(clippy::field_reassign_with_default)] // `Limits` is non-exhaustive.
-fn decode_common(bytes: &[u8], max_megapixels: u32) -> Result<Image, DecodeError> {
+fn decode_common(bytes: &[u8], max_megapixels: u32) -> Result<Decoded, DecodeError> {
     let mut reader = ImageReader::new(Cursor::new(bytes))
         .with_guessed_format()
         .map_err(DecodeError::unsupported)?;
@@ -123,8 +150,7 @@ fn decode_common(bytes: &[u8], max_megapixels: u32) -> Result<Image, DecodeError
     let mut img = DynamicImage::from_decoder(decoder).map_err(DecodeError::unsupported)?;
     img.apply_orientation(orientation);
 
-    let rgb = img.into_rgb8();
-    Ok(Image::from_srgb8(rgb.width(), rgb.height(), rgb.as_raw()))
+    Ok(Decoded::Srgb8(img.into_rgb8()))
 }
 
 /// Camera RAW (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2, ...) through `rawler`: demosaic, white
@@ -261,6 +287,11 @@ mod tests {
 
     /// Far above the images here, for tests that are not about the size limit.
     const MAX_MEGAPIXELS: u32 = 200;
+
+    /// The decoded photo in full, for comparing pixels.
+    fn decode(bytes: &[u8], max_megapixels: u32) -> Result<Image, DecodeError> {
+        super::decode(bytes, max_megapixels).map(Decoded::into_image)
+    }
 
     fn sample() -> Image {
         let pixels = (0..12 * 8)

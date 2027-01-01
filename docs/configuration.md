@@ -93,7 +93,7 @@ In the app, a server address without `http://` or `https://` gets `https://`, un
 
 ## Memory
 
-Opening a photo takes memory for a moment: about 15 bytes per pixel, or 35 for RAW files. That is 360 MB or 840 MB for 24 megapixels. Up to four photos are opened at the same time, one per CPU core. On a small server, set `max_megapixels` a little above your largest photo.
+Exporting a photo, or making the thumbnail of an edited one, takes memory for a moment: about 15 bytes per pixel, or 35 for RAW files. That is 360 MB or 840 MB for 24 megapixels. Opening a RAW file takes as much; other photos need much less to open. Up to four photos are opened at the same time, one per CPU core. On a small server, set `max_megapixels` a little above your largest photo.
 
 When more than 256 requests wait for their turn, further ones get a `503` and can be tried again.
 

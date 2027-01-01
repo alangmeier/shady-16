@@ -1,10 +1,11 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:ui' as ui;
 
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:shady/api/shady_api.dart';
-import 'package:shady/library/edited_thumbnail.dart';
+import 'package:shady/library/queued_thumbnail.dart';
 import 'package:shady/library/library_screen.dart';
 import 'package:shady/models/library.dart';
 import 'package:shady/models/recipe.dart';
@@ -19,10 +20,25 @@ Future<Completer<ImageInfo>> _pendingImage(String url) async {
   return result;
 }
 
+/// Counts the requests, and never answers one.
+class _HangingClient implements HttpClient {
+  int requests = 0;
+
+  @override
+  Future<HttpClientRequest> getUrl(Uri url) {
+    requests++;
+    return Completer<HttpClientRequest>().future;
+  }
+
+  @override
+  dynamic noSuchMethod(Invocation invocation) => null;
+}
+
 class _FakeApi extends ShadyApi {
   _FakeApi() : super(baseUrl: Uri.parse('http://test'));
 
   bool failLoad = false;
+  List<Asset> photos = const [Asset(id: 'a', name: 'a.jpg', edited: true, editVersion: 'v1')];
   final deleted = Completer<void>();
 
   @override
@@ -31,7 +47,7 @@ class _FakeApi extends ShadyApi {
 
   @override
   Future<AssetPage> assets(String library, {String? cursor, int limit = 100}) async =>
-      const AssetPage([Asset(id: 'a', name: 'a.jpg', edited: true, editVersion: 'v1')], null);
+      AssetPage(photos, null);
 
   @override
   Future<Recipe> getEdit(String library, String asset) async =>
@@ -52,28 +68,29 @@ void main() {
     imageCache.clearLiveImages();
   });
 
-  test('the queue runs two at a time and skips jobs that left', () async {
+  test('the queue runs a few at a time and skips jobs that left', () async {
     final queue = ThumbnailQueue();
-    final jobs = List.generate(4, (_) => Completer<void>());
+    final jobs = List.generate(ThumbnailQueue.limit + 2, (_) => Completer<void>());
+    final first = List.generate(ThumbnailQueue.limit, (i) => i);
     final started = <int>[];
     final leave = [
-      for (var i = 0; i < 4; i++)
+      for (var i = 0; i < jobs.length; i++)
         queue.add(() {
           started.add(i);
           return jobs[i].future;
         }),
     ];
     await pumpEventQueue();
-    expect(started, [0, 1]);
+    expect(started, first);
 
-    leave[2]();
+    leave[ThumbnailQueue.limit]();
     leave[0](); // Already running: keeps its place until done.
     await pumpEventQueue();
-    expect(started, [0, 1]);
+    expect(started, first);
 
     jobs[0].complete();
     await pumpEventQueue();
-    expect(started, [0, 1, 3]);
+    expect(started, [...first, ThumbnailQueue.limit + 1]);
   });
 
   testWidgets('shows each version once loaded, and nothing without an edit', (tester) async {
@@ -81,7 +98,7 @@ void main() {
     final queue = ThumbnailQueue();
     Future<void> show(String? url) => tester.pumpWidget(Directionality(
           textDirection: TextDirection.ltr,
-          child: EditedThumbnail(url: url, queue: queue),
+          child: QueuedThumbnail(url: url, queue: queue, failed: const Text('failed')),
         ));
     String? shownUrl() {
       final images = tester.widgetList<Image>(find.byType(Image));
@@ -113,6 +130,8 @@ void main() {
     await tester.pumpAndSettle();
     expect(shownUrl(), 'http://test/2');
 
+    expect(find.text('failed'), findsNothing);
+
     await show(null);
     expect(shownUrl(), isNull);
 
@@ -121,10 +140,46 @@ void main() {
     expect(shownUrl(), 'http://test/2');
   });
 
+  testWidgets('says so when the first thumbnail fails, and tries again later', (tester) async {
+    final queue = ThumbnailQueue();
+    Widget thumbnail() => Directionality(
+          textDirection: TextDirection.ltr,
+          child: QueuedThumbnail(
+              url: 'http://test/1', queue: queue, failed: const Text('failed')),
+        );
+    final broken = await _pendingImage('http://test/1');
+    await tester.pumpWidget(thumbnail());
+    expect(find.text('failed'), findsNothing);
+    broken.completeError(Exception('not a photo'));
+    await tester.pumpAndSettle();
+    expect(find.text('failed'), findsOneWidget);
+
+    // Scrolled out of view and back.
+    await tester.pumpWidget(const SizedBox());
+    final image = (await tester.runAsync(() => createTestImage(width: 2)))!;
+    (await _pendingImage('http://test/1')).complete(ImageInfo(image: image));
+    await tester.pumpWidget(thumbnail());
+    await tester.pumpAndSettle();
+    expect(find.text('failed'), findsNothing);
+    expect(find.byType(RawImage), findsOneWidget);
+  });
+
+  testWidgets('a full grid leaves connections for the editor', (tester) async {
+    final client = _HangingClient();
+    debugNetworkImageHttpClientProvider = () => client;
+    final api = _FakeApi()
+      ..photos = [for (var i = 0; i < 12; i++) Asset(id: '$i', name: '$i.jpg')];
+    await tester.pumpWidget(MaterialApp(home: LibraryScreen(api: api, onDisconnect: () {})));
+    await tester.pumpAndSettle();
+    debugNetworkImageHttpClientProvider = null;
+    expect(find.byIcon(Icons.broken_image_outlined), findsNothing);
+    expect(client.requests, lessThan(6));
+  });
+
   group('closing the editor', () {
     const original = 'http://test/api/libraries/lib/assets/a/thumbnail';
     String? editedUrl(WidgetTester tester) =>
-        tester.widget<EditedThumbnail>(find.byType(EditedThumbnail)).url;
+        tester.widget<QueuedThumbnail>(find.byType(QueuedThumbnail).last).url;
 
     Future<void> openPhoto(WidgetTester tester, _FakeApi api) async {
       await _pendingImage(original);

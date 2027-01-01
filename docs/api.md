@@ -1,6 +1,6 @@
 # API
 
-JSON over HTTP under `/api`. If `auth_token` is set (see [Access](configuration.md#access)), every endpoint except `/api/health` requires `Authorization: Bearer <token>` or `?token=<token>`. The query parameter is for image URLs and must be percent-encoded. Errors return `{"error": "<message>"}` with a 4xx/5xx status.
+JSON over HTTP under `/api`. If `auth_token` is set (see [Access](configuration.md#access)), every endpoint except `/api/health` requires `Authorization: Bearer <token>` or `?token=<token>`. The query parameter is for image URLs and must be percent-encoded. Errors return `{"error": "<message>"}` with a 4xx/5xx status. Messages leave out file paths, internal addresses and settings; the server's log has the details.
 
 `{lib}` is a library id; `{asset}` is an asset id from the asset list.
 
@@ -23,4 +23,4 @@ JSON over HTTP under `/api`. If `auth_token` is set (see [Access](configuration.
 
 The thumbnail with `?edit=` always shows the edit that is saved now, whatever the value. It is cacheable only when the value is the current `edit_version`; otherwise it is sent with `no-store`. Without a saved edit, it is the original.
 
-Status codes: 401 for a missing or wrong token, 403 when a server without a token is addressed by an unknown host name, 404 for an unknown library or asset, 422 for an image that can't be decoded or is larger than `max_megapixels`, 502 when a library can't be read (for example Immich is down or rejects the key), 503 with `Retry-After` when too many requests are waiting. Saving an edit for a photo that isn't in the library is a 404.
+Status codes: 400 for an invalid request, and for an edit saved by a newer version of Shady 16, 401 for a missing or wrong token, 403 when a server without a token is addressed by an unknown host name, 404 for an unknown library or asset, 422 for an image that can't be decoded or is larger than `max_megapixels`, 502 when a library can't be read (for example Immich is down or rejects the key), 503 with `Retry-After` when too many requests are waiting. Saving an edit for a photo that isn't in the library is a 404.

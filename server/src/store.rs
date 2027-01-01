@@ -29,6 +29,13 @@ pub struct EditFile {
     pub recipe: RecipeDto,
 }
 
+/// The part of an [`EditFile`] that says whether this version can read the rest.
+#[derive(Deserialize)]
+struct Header {
+    format: String,
+    version: u32,
+}
+
 impl EditFile {
     /// Names what this edit looks like: the same recipe gives the same version. The server's own
     /// version is part of it, because a new release may render differently. Not stored.
@@ -58,15 +65,18 @@ impl EditStore {
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
             Err(e) => return Err(e.into()),
         };
-        let file: EditFile = serde_json::from_str(&text)
-            .map_err(|e| anyhow::anyhow!("corrupt edit file {}: {e}", path.display()))?;
-        if file.format != FORMAT || file.version > VERSION {
-            return Err(AppError::BadRequest(format!(
-                "the saved edit has format {} v{}; this Shady 16 reads {FORMAT} up to v{VERSION}",
-                file.format, file.version
+        let corrupt = |e| anyhow::anyhow!("corrupt edit file {}: {e}", path.display());
+        // First, because a newer version may have changed the rest.
+        let header: Header = serde_json::from_str(&text).map_err(corrupt)?;
+        if header.format != FORMAT || header.version > VERSION {
+            return Err(AppError::NewerEdit(format!(
+                "{} has format {} v{}; this Shady 16 reads {FORMAT} up to v{VERSION}",
+                path.display(),
+                header.format,
+                header.version
             )));
         }
-        Ok(Some(file))
+        Ok(Some(serde_json::from_str(&text).map_err(corrupt)?))
     }
 
     /// Saves atomically (write to a temp file, then rename), so a crash never leaves half a file.
@@ -156,6 +166,7 @@ mod tests {
             .unwrap()
             .replace("\"version\": 1", "\"version\": 99");
         std::fs::write(&path, text).unwrap();
-        assert!(store.get("lib", "x").await.is_err());
+        let result = store.get("lib", "x").await;
+        assert!(matches!(result, Err(AppError::NewerEdit(_))));
     }
 }

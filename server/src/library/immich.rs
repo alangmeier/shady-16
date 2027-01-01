@@ -145,7 +145,7 @@ impl ImmichLibrary {
     }
 
     async fn fetch(&self, path: &str) -> AppResult<Blob> {
-        let response = check(self.get(path).await?, path).await?;
+        let response = check(self.get(path).await?, "photo").await?;
         let content_type = response
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
@@ -208,7 +208,8 @@ async fn check(response: Response, what: &str) -> AppResult<Response> {
 }
 
 fn upstream(e: reqwest::Error) -> AppError {
-    AppError::Upstream(format!("cannot reach Immich: {e}"))
+    // `:#` adds the causes, such as a refused connection.
+    AppError::Upstream(format!("cannot reach Immich: {:#}", anyhow::Error::from(e)))
 }
 
 #[cfg(test)]
@@ -295,6 +296,8 @@ mod tests {
 
         let photo = lib.thumbnail("photo").await.unwrap();
         assert_eq!(photo.content_type, "image/webp");
+        let gone = lib.thumbnail("gone").await.err().unwrap();
+        assert_eq!(gone.to_string(), "photo not found");
         let page = lib.thumbnail("page").await;
         assert!(matches!(page, Err(AppError::Upstream(_))));
     }

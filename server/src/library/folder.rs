@@ -110,9 +110,7 @@ impl FolderLibrary {
         let files = tokio::task::spawn_blocking(move || scan(&root))
             .await
             .map_err(|e| AppError::Internal(e.into()))?
-            .map_err(|e| {
-                AppError::Upstream(format!("cannot read folder {}: {e}", self.root.display()))
-            })?;
+            .map_err(|e| self.unavailable(&e))?;
         let files = Arc::new(files);
         *self.scan.lock().unwrap() = Some((Instant::now(), files.clone()));
         Ok(files)
@@ -157,8 +155,7 @@ impl FolderLibrary {
 
     /// Not the same as a missing photo: the folder may be back in a moment.
     fn unavailable(&self, e: &std::io::Error) -> AppError {
-        tracing::error!("cannot read folder {}: {e}", self.root.display());
-        AppError::Upstream(format!("cannot read the photos of {}", self.name))
+        AppError::Upstream(format!("cannot read folder {}: {e}", self.root.display()))
     }
 }
 

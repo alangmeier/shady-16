@@ -43,9 +43,19 @@ Previews downscale the source *before* the pipeline, sized so the cropped result
 
 Every step splits the image into bands of rows and works on them with several threads (`core/src/parallel.rs`), one per CPU core unless [`render_threads`](configuration.md#server) says otherwise. Small images use fewer. Each pixel is computed the same way whatever the number of threads, so the result is identical to the last bit.
 
+## Metadata in exports
+
+Exports in every format carry the original's EXIF metadata (`server/src/metadata.rs`), such as camera, lens, exposure, date and location. What the edit made untrue is corrected or left out:
+
+- **Corrected:** the orientation (already applied to the pixels), the size, the color space (always sRGB), `Software` ("Shady 16" and its version) and `DateTime`, the time of the export in UTC. `DateTimeOriginal` stays, so photos still sort by when they were taken.
+- **Left out:** the embedded thumbnail, which shows the unedited photo; the camera maker's private notes, which often break when copied; and tags that describe how the original stores its pixels or sensor values.
+- **Location:** kept, unless the export asks to remove it.
+
+A photo that is edited from Immich's rendition still gets the metadata of its original file, if that can be read, otherwise that of the rendition.
+
 ## Limits (v0.1)
 
-- EXIF and other metadata are not copied into exports.
+- Exports carry EXIF metadata only, not XMP or IPTC.
 - Up to 4 requests are decoded or rendered at the same time, and each render uses several threads. When all 4 are busy, they share the CPU cores and each one takes longer. Thumbnails use at most 3 of the 4, so a photo can be opened and edited while a new library is still filling its grid. On a server with one CPU core there is a single place, so each preview may wait for one thumbnail, and the first one of a photo for two: it takes a place to read the photo, then another to render it.
 - Decoding and encoding files use one thread per request, except where a RAW decoder brings its own.
 - 8 bits per channel in and out; 16-bit sources are reduced to 8 bits on decode. RAW files keep 16-bit linear precision, but highlights above the sensor's white point are clipped.

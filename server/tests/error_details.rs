@@ -79,7 +79,10 @@ fn unused_address() -> SocketAddr {
     listener.local_addr().unwrap()
 }
 
-const UNAVAILABLE: &str = "library unavailable; the server's log says why";
+/// The whole message for a problem that the server's log tells more about.
+fn see_logs(problem: &str) -> String {
+    format!("{problem} Check the server logs or contact your server's administrator.")
+}
 
 #[tokio::test]
 async fn an_unreadable_folder() {
@@ -92,7 +95,13 @@ async fn an_unreadable_folder() {
     // Base64 of `a.jpg`.
     for path in ["/p/assets", "/p/assets/YS5qcGc/thumbnail"] {
         let error = server.error(path).await;
-        assert_eq!(error, (StatusCode::BAD_GATEWAY, UNAVAILABLE.into()));
+        assert_eq!(
+            error,
+            (
+                StatusCode::BAD_GATEWAY,
+                see_logs("The folder of this library was not found.")
+            )
+        );
     }
     let log = server.stop();
     let folder = folder.to_str().unwrap();
@@ -111,7 +120,13 @@ async fn an_unreachable_immich() {
     );
     for path in ["/i/assets", "/i/assets/8f1c2a3e/thumbnail"] {
         let error = server.error(path).await;
-        assert_eq!(error, (StatusCode::BAD_GATEWAY, UNAVAILABLE.into()));
+        assert_eq!(
+            error,
+            (
+                StatusCode::BAD_GATEWAY,
+                see_logs("The server can't connect to Immich.")
+            )
+        );
     }
     let log = server.stop();
     assert!(log.contains(&immich.to_string()), "{log}");
@@ -120,7 +135,7 @@ async fn an_unreachable_immich() {
 }
 
 #[tokio::test]
-async fn an_edit_saved_by_a_newer_version() {
+async fn an_unreadable_edit() {
     let dir = tempfile::tempdir().unwrap();
     let photos = dir.path().join("photos");
     std::fs::create_dir(&photos).unwrap();
@@ -143,10 +158,45 @@ async fn an_edit_saved_by_a_newer_version() {
     let newer = json!({ "format": "shady-edit", "version": 99 });
     std::fs::write(sidecar.path(), newer.to_string()).unwrap();
 
-    let message = "this edit was saved by a newer version of Shady 16";
+    let message =
+        "The saved edit of this photo can't be opened: it was made with a newer version of \
+                   Shady 16 than this server runs. Update the server to open it.";
     let error = server.error(edit).await;
     assert_eq!(error, (StatusCode::BAD_REQUEST, message.into()));
+
+    std::fs::write(sidecar.path(), "{").unwrap();
+    let message = see_logs("The saved edit of this photo is damaged and can't be read.");
+    let error = server.error(edit).await;
+    assert_eq!(error, (StatusCode::INTERNAL_SERVER_ERROR, message));
     let log = server.stop();
-    assert!(log.contains(sidecar.path().to_str().unwrap()), "{log}");
+    let path = sidecar.path();
+    assert_eq!(log.matches(path.to_str().unwrap()).count(), 2, "{log}");
     assert!(log.contains("v99"), "{log}");
+}
+
+#[tokio::test]
+async fn an_edit_that_cannot_be_written() {
+    let dir = tempfile::tempdir().unwrap();
+    let photos = dir.path().join("photos");
+    std::fs::create_dir(&photos).unwrap();
+    std::fs::write(photos.join("a.jpg"), b"x").unwrap();
+    let server = Server::start(
+        dir.path(),
+        &format!("[[library]]\nkind = \"folder\"\nid = \"p\"\npath = {photos:?}"),
+    );
+    // A file where the folder for edits should be.
+    let edits = dir.path().join("data/edits");
+    std::fs::write(&edits, b"").unwrap();
+    let response = client()
+        .put(format!("{}/p/assets/YS5qcGc/edit", server.libraries))
+        .json(&json!({ "recipe": {} }))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let body: Value = response.json().await.unwrap();
+    let message = see_logs("The server can't write to its data directory.");
+    assert_eq!(body["error"], message);
+    let log = server.stop();
+    assert!(log.contains(edits.to_str().unwrap()), "{log}");
 }

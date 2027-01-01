@@ -8,6 +8,7 @@ mod config;
 mod error;
 mod imaging;
 mod library;
+mod metadata;
 mod recipe_dto;
 mod state;
 mod store;

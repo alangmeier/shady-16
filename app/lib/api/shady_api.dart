@@ -146,7 +146,8 @@ class ShadyApi {
   }
 
   Future<ExportedFile> export(String library, String asset, Recipe recipe,
-      ExportFormat format, int quality) async {
+      ExportFormat format, int quality,
+      {bool removeLocation = false}) async {
     final response = await _send(() => _client.post(
           _uri('${_asset(library, asset)}/export'),
           headers: _headers,
@@ -154,6 +155,7 @@ class ShadyApi {
             'recipe': recipe.toJson(),
             'format': format.name,
             'quality': quality,
+            'remove_location': removeLocation,
           }),
         ));
     final disposition = response.headers['content-disposition'] ?? '';

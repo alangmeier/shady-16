@@ -6,7 +6,7 @@ use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
 /// Wrong tokens a client may send at once.
-const BURST: u32 = 10;
+const BURST: u32 = 5;
 /// How long it takes until one wrong token is forgotten.
 const INTERVAL: Duration = Duration::from_secs(10);
 /// With more than this left to forget, a client is blocked.

@@ -512,7 +512,7 @@ mod tests {
             let response = ask(&app, "203.0.113.5", "").await;
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         }
-        for _ in 0..10 {
+        for _ in 0..5 {
             let response = ask(&app, "203.0.113.5", "wrong").await;
             assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
         }
@@ -537,7 +537,7 @@ mod tests {
     #[tokio::test]
     async fn clients_behind_one_proxy_do_not_lock_each_other_out() {
         let app = behind_a_proxy();
-        for _ in 0..11 {
+        for _ in 0..6 {
             ask(&app, "203.0.113.5", "wrong").await;
         }
         let blocked = ask(&app, "203.0.113.5", "right").await;

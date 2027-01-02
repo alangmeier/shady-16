@@ -28,6 +28,7 @@ export default defineConfig({
       title: 'Shady 16',
       logo: { src: './src/assets/logo.svg', alt: '' },
       favicon: '/favicon.svg',
+      customCss: ['./src/styles/theme.css'],
       social: [{ icon: 'github', label: 'GitHub', href: 'https://github.com/alangmeier/shady-16' }],
       components: { SiteTitle: './src/components/SiteTitle.astro' },
       // Search engines should lead to the latest release only.

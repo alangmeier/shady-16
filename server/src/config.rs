@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use anyhow::{bail, Context, Result};
 use serde::Deserialize;
 
+use crate::client::TrustedProxies;
+
 /// Largest `render_threads`. Generous for one photo, and it catches typos.
 pub const MAX_RENDER_THREADS: usize = 64;
 
@@ -33,6 +35,8 @@ pub struct ServerConfig {
     pub auth_token: String,
     /// Public host names a server without a token answers to. Local ones always work.
     pub allowed_hosts: Vec<String>,
+    /// Reverse proxies whose `X-Forwarded-For` header is believed.
+    pub trusted_proxies: TrustedProxies,
     /// Longest side of the cached working copy used for previews.
     pub preview_source_size: u32,
     /// Largest photo to open, in millions of pixels. Bounds the memory one photo can take.
@@ -54,6 +58,7 @@ impl Default for ServerConfig {
             web_dir: PathBuf::from("web"),
             auth_token: String::new(),
             allowed_hosts: Vec::new(),
+            trusted_proxies: TrustedProxies::default(),
             preview_source_size: 2560,
             max_megapixels: 200,
             render_threads: 0,
@@ -121,6 +126,10 @@ impl Config {
         }
         if let Ok(hosts) = std::env::var("SHADY_ALLOWED_HOSTS") {
             config.server.allowed_hosts = split_list(&hosts);
+        }
+        if let Ok(proxies) = std::env::var("SHADY_TRUSTED_PROXIES") {
+            config.server.trusted_proxies =
+                TrustedProxies::try_from(split_list(&proxies)).context("SHADY_TRUSTED_PROXIES")?;
         }
         if let Ok(dir) = std::env::var("SHADY_DATA_DIR") {
             config.server.data_dir = dir.into();
@@ -195,6 +204,24 @@ mod tests {
         let config: Config = toml::from_str(text).unwrap();
         config.validate().unwrap();
         assert_eq!(config.libraries.len(), 2);
+    }
+
+    #[test]
+    fn reads_trusted_proxies() {
+        let parse =
+            |list: &str| toml::from_str::<Config>(&format!("[server]\ntrusted_proxies = {list}"));
+        let proxies = |list: &str| parse(list).unwrap().server.trusted_proxies;
+        assert_eq!(proxies("[]"), TrustedProxies::default());
+        let from_env = split_list("10.0.0.0/8, ::1");
+        assert_eq!(
+            proxies(r#"["10.0.0.0/8", "::1"]"#),
+            TrustedProxies::try_from(from_env).unwrap()
+        );
+        for bad in ["caddy", "10.0.0.0/33", "10.0.0.1:80", ""] {
+            let error = parse(&format!(r#"["::1", "{bad}"]"#)).unwrap_err();
+            let named = format!("trusted proxy {bad:?} is not an IP address");
+            assert!(error.to_string().contains(&named), "{error}");
+        }
     }
 
     #[test]

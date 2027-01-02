@@ -1,10 +1,11 @@
 //! Who may use the API: the shared token, and the `Host` check that protects a server without one.
 
-use std::net::IpAddr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use anyhow::{bail, Result};
-use axum::extract::{Query, Request, State};
+use axum::extract::{ConnectInfo, Query, Request, State};
 use axum::http::uri::Authority;
 use axum::http::{header, StatusCode, Uri};
 use axum::middleware::Next;
@@ -14,7 +15,9 @@ use serde::Deserialize;
 use serde_json::json;
 use sha2::{Digest, Sha256};
 
+use crate::client::TrustedProxies;
 use crate::config::ServerConfig;
+use crate::token_limit::TokenLimit;
 
 /// Starts an `auth_token` that is the hash of the token instead of the token itself.
 const HASH_PREFIX: &str = "sha256:";
@@ -94,13 +97,30 @@ impl Access {
     }
 }
 
+/// What `require_token` needs to judge a request.
+pub struct TokenCheck {
+    access: Arc<Access>,
+    trusted_proxies: TrustedProxies,
+    limit: TokenLimit,
+}
+
+impl TokenCheck {
+    pub fn new(access: Arc<Access>, config: &ServerConfig) -> Self {
+        Self {
+            access,
+            trusted_proxies: config.trusted_proxies.clone(),
+            limit: TokenLimit::default(),
+        }
+    }
+}
+
 /// Accepts `Authorization: Bearer <token>` or a `token` query parameter (for image URLs).
 pub async fn require_token(
-    State(access): State<Arc<Access>>,
+    State(check): State<Arc<TokenCheck>>,
     request: Request,
     next: Next,
 ) -> Response {
-    let Access::Token(expected) = access.as_ref() else {
+    let Access::Token(expected) = check.access.as_ref() else {
         return next.run(request).await;
     };
     let from_header = request
@@ -112,7 +132,15 @@ pub async fn require_token(
     let given = from_header
         .or_else(|| token_from_query(request.uri()))
         .unwrap_or_default();
-    if expected.matches(&given) {
+    let correct = expected.matches(&given);
+    // No token is no guess: clients ask without one to find out that they need it.
+    if !given.is_empty() {
+        let client = client_address(&request, &check.trusted_proxies);
+        if let Err(wait) = check.limit.judge(client, correct, Instant::now()) {
+            return too_many_wrong_tokens(wait);
+        }
+    }
+    if correct {
         next.run(request).await
     } else {
         (
@@ -121,6 +149,24 @@ pub async fn require_token(
         )
             .into_response()
     }
+}
+
+/// Without a known peer, all clients count as one, which is the safe side.
+fn client_address(request: &Request, trusted: &TrustedProxies) -> IpAddr {
+    let peer = request.extensions().get::<ConnectInfo<SocketAddr>>();
+    let peer = peer.map_or(Ipv4Addr::UNSPECIFIED.into(), |ConnectInfo(a)| a.ip());
+    trusted.client_address(peer, request.headers())
+}
+
+fn too_many_wrong_tokens(wait: Duration) -> Response {
+    // Rounded up, so that a client that waits this long isn't refused again.
+    let seconds = wait.as_nanos().div_ceil(1_000_000_000).max(1);
+    (
+        StatusCode::TOO_MANY_REQUESTS,
+        [(header::RETRY_AFTER, seconds.to_string())],
+        Json(json!({ "error": "too many wrong tokens, try again in a moment" })),
+    )
+        .into_response()
 }
 
 /// The percent-decoded `token` parameter.

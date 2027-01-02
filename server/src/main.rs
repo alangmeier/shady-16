@@ -4,6 +4,7 @@
 
 mod api;
 mod auth;
+mod client;
 mod config;
 mod error;
 mod imaging;
@@ -13,7 +14,9 @@ mod recipe_dto;
 mod state;
 mod store;
 mod thumbs;
+mod token_limit;
 
+use std::net::SocketAddr;
 use std::path::PathBuf;
 use std::sync::Arc;
 
@@ -63,6 +66,8 @@ async fn main() -> Result<()> {
         .with_context(|| format!("binding {}", config.server.bind))?;
     tokio::spawn(async move { state.thumbs.prune().await });
     tracing::info!("listening on http://{}", config.server.bind);
+    // The client's address is for the limit on wrong tokens.
+    let app = app.into_make_service_with_connect_info::<SocketAddr>();
     axum::serve(listener, app)
         .with_graceful_shutdown(shutdown_signal())
         .await?;

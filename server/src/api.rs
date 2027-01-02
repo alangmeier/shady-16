@@ -72,7 +72,12 @@ pub fn router(state: Arc<AppState>, config: &ServerConfig) -> Router {
                 .allow_origin(origins)
                 .allow_methods([Method::GET, Method::POST, Method::PUT, Method::DELETE])
                 .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE])
-                .expose_headers([WIDTH_HEADER, HEIGHT_HEADER, header::CONTENT_DISPOSITION]),
+                .expose_headers([
+                    WIDTH_HEADER,
+                    HEIGHT_HEADER,
+                    header::CONTENT_DISPOSITION,
+                    header::RETRY_AFTER,
+                ]),
         );
     }
 

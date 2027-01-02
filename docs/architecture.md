@@ -30,6 +30,18 @@
 - **Stable edit format.** The JSON schema ([edit-format.md](edit-format.md)) is mirrored by DTOs in `server/src/recipe_dto.rs`, separate from the core's types, so the core can change freely.
 - **Adapters are an enum, not plugins.** Adding a library means one module in `server/src/library/` and one match arm per method.
 
+## Sign-in (planned for v0.5)
+
+Today there is one shared token ([Access](configuration.md#access)). The decision for what comes next, from [issue #85](https://github.com/alangmeier/shady-16/issues/85):
+
+- **The token stays the way in, and there are no passwords.** A long random token can't be guessed, and the server needs only its hash. A chosen password would need a slow hash and a way to reset it, for the same job.
+- **Sessions** ([#113](https://github.com/alangmeier/shady-16/issues/113)): the web app gets a cookie that scripts can't read, instead of keeping the token in the browser and in image URLs.
+- **Users with their own tokens** ([#114](https://github.com/alangmeier/shady-16/issues/114)): `auth_token` becomes the admin's token. The admin adds users, and can remove one without affecting the others. All users share the same edits, which stay attached to the photo.
+- **Passkeys are an addition** ([#115](https://github.com/alangmeier/shady-16/issues/115)): a user signs in once with the token, then adds passkeys. They need HTTPS and a domain name, so the token remains for plain HTTP and for a lost passkey.
+- **OpenID Connect** ([#116](https://github.com/alangmeier/shady-16/issues/116)) may follow after v1.0, if there is a need for it. It only helps people who already run a provider.
+
+Whether every user can open every library is still open; the plan for v0.5 is yes.
+
 ## Pipeline
 
 Applied in this order (`core/src/pipeline.rs`):

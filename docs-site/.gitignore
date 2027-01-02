@@ -1,5 +1,8 @@
 node_modules/
 dist/
 .astro/
-# Generated from ../docs by scripts/sync-docs.mjs
+# Generated from ../docs by scripts/build.mjs
 src/content/docs/*.md
+.wrangler/
+# Written by scripts/build.mjs
+src/versions.json

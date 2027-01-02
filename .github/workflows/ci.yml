@@ -66,7 +66,8 @@ jobs:
       - run: flutter build web --release --no-web-resources-cdn
       - run: ../scripts/check-web-build.sh build/web
 
-  # Builds the docs site (docs-site/, rendering docs/) and keeps it as an artifact. Not deployed yet.
+  # Builds the docs site (docs-site/) with the docs of every release and of this commit, and keeps it
+  # as an artifact. docs.yml deploys it.
   docs-site:
     runs-on: ubuntu-latest
     defaults:
@@ -83,6 +84,7 @@ jobs:
           git remote add origin "https://x-access-token:${TOKEN}@github.com/${{ github.repository }}"
           git fetch -q --depth=1 origin "${{ github.sha }}"
           git checkout -q FETCH_HEAD
+          git fetch -q --depth=1 origin 'refs/tags/v*:refs/tags/v*'
       - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
@@ -90,7 +92,8 @@ jobs:
           cache-dependency-path: docs-site/package-lock.json
       - run: npm ci
       - run: npm test
-      - run: npm run build
+      - run: npm run build -- --unreleased
+      - run: npm run check
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: docs-site
@@ -231,3 +234,9 @@ jobs:
           gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --verify-tag --generate-notes \
             --title "$GITHUB_REF_NAME" "${prerelease[@]}" \
             "dist/shady-16-web-$VERSION.zip" dist/compose.yaml
+
+  # Adds the new release to docs.shady-16.com. Trial releases have no docs there.
+  docs:
+    needs: [docs-site, release]
+    if: startsWith(github.ref, 'refs/tags/v') && !contains(github.ref_name, '-')
+    uses: ./.github/workflows/docs.yml

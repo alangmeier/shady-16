@@ -53,6 +53,8 @@ Android and iOS apps are planned for v1.0. The Flutter app in `app/` already tar
 
 ## Documentation
 
+Read it on [docs.shady-16.com](https://docs.shady-16.com), where you can choose your version, or here as it is for the next release:
+
 | | |
 |---|---|
 | [Configuration](docs/configuration.md) | config file, environment variables, libraries |

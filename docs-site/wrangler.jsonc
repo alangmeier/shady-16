@@ -1,0 +1,15 @@
+{
+  "$schema": "node_modules/wrangler/config-schema.json",
+  "name": "docs",
+  "compatibility_date": "2026-12-01",
+  // No Worker code: Cloudflare serves the files in dist/ as they are.
+  "assets": {
+    "directory": "./dist",
+    "not_found_handling": "404-page"
+  },
+  // Creates the DNS record and the certificate for the domain on the first deploy.
+  "routes": [{ "pattern": "docs.shady-16.com", "custom_domain": true }],
+  "workers_dev": false,
+  "send_metrics": false,
+  "preview_urls": false
+}

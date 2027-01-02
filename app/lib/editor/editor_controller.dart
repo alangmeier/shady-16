@@ -28,6 +28,7 @@ class EditorController extends ChangeNotifier {
   final Asset asset;
 
   static const _saveDelay = Duration(milliseconds: 800);
+  static const _gridDelay = Duration(milliseconds: 800);
   static const _maxHistory = 100;
 
   Recipe _recipe = const Recipe();
@@ -45,6 +46,10 @@ class EditorController extends ChangeNotifier {
 
   /// While true, the photo shows the original (no light, color or detail; same framing).
   bool comparing = false;
+
+  /// While true, a level grid covers the photo to line up horizons and verticals.
+  bool straightening = false;
+  Timer? _straightenTimer;
 
   /// Preview of [Recipe.withoutAdjustments], fetched ahead so comparing is instant.
   PreviewImage? _original;
@@ -152,6 +157,23 @@ class EditorController extends ChangeNotifier {
     _undo.add(_recipe);
     if (_undo.length > _maxHistory) _undo.removeAt(0);
     _redo.clear();
+  }
+
+  /// Like [beginChange], for the Straighten slider; [endStraighten] on release.
+  void beginStraighten() {
+    beginChange();
+    _straightenTimer?.cancel();
+    straightening = true;
+    _notify();
+  }
+
+  /// Hides the grid after a moment, so single key presses don't make it flicker.
+  void endStraighten() {
+    _straightenTimer?.cancel();
+    _straightenTimer = Timer(_gridDelay, () {
+      straightening = false;
+      _notify();
+    });
   }
 
   void update(Recipe recipe) {
@@ -335,6 +357,7 @@ class EditorController extends ChangeNotifier {
   void dispose() {
     _disposed = true;
     _saveTimer?.cancel();
+    _straightenTimer?.cancel();
     super.dispose();
   }
 }

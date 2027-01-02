@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 
 import '../models/recipe.dart';
 import 'crop_math.dart';
+import 'grid_lines.dart';
 
 /// Draws and edits a crop rectangle over an image shown with `BoxFit.contain` inside [margin].
 /// Drag a corner or a side to resize, drag inside to move.
@@ -159,19 +160,7 @@ class _CropPainter extends CustomPainter {
       ..addRect(crop);
     canvas.drawPath(shade, Paint()..color = Colors.black.withValues(alpha: 0.6));
 
-    // White lines with a dark edge show on bright and dark photos alike.
-    final grid = Path();
-    for (var i = 1; i < 3; i++) {
-      final x = crop.left + crop.width * i / 3;
-      final y = crop.top + crop.height * i / 3;
-      grid
-        ..moveTo(x, crop.top)
-        ..lineTo(x, crop.bottom)
-        ..moveTo(crop.left, y)
-        ..lineTo(crop.right, y);
-    }
-    canvas.drawPath(grid, _stroke(Colors.black.withValues(alpha: 0.3), 3));
-    canvas.drawPath(grid, _stroke(Colors.white.withValues(alpha: 0.8), 1));
+    paintGridLines(canvas, crop, 3);
 
     canvas.drawRect(crop, _stroke(Colors.black.withValues(alpha: 0.5), 3.5));
     canvas.drawRect(crop, _stroke(Colors.white, 1.5));

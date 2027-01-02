@@ -11,12 +11,16 @@ class AdjustmentSlider extends StatelessWidget {
     required this.value,
     required this.onChangeStart,
     required this.onChanged,
+    this.onChangeEnd,
   });
 
   final SliderSpec spec;
   final double value;
   final VoidCallback onChangeStart;
   final ValueChanged<double> onChanged;
+
+  /// Called when a drag, key press or reset is over.
+  final VoidCallback? onChangeEnd;
 
   String get _formatted {
     final text = value.toStringAsFixed(spec.decimals);
@@ -27,6 +31,7 @@ class AdjustmentSlider extends StatelessWidget {
   void _reset() {
     onChangeStart();
     onChanged(spec.defaultValue);
+    onChangeEnd?.call();
   }
 
   @override
@@ -73,6 +78,7 @@ class AdjustmentSlider extends StatelessWidget {
                   semanticFormatterCallback: (_) => '${spec.label} $_formatted',
                   onChangeStart: (_) => onChangeStart(),
                   onChanged: onChanged,
+                  onChangeEnd: (_) => onChangeEnd?.call(),
                 ),
               ),
             ],

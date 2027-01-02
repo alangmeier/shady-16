@@ -137,8 +137,9 @@ class CropControls extends StatelessWidget {
         AdjustmentSlider(
           spec: straightenSlider,
           value: recipe.value(straightenSlider),
-          onChangeStart: c.beginChange,
+          onChangeStart: c.beginStraighten,
           onChanged: (v) => c.update(c.recipe.withValue(straightenSlider, v)),
+          onChangeEnd: c.endStraighten,
         ),
       ],
     );

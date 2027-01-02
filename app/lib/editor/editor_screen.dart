@@ -10,6 +10,7 @@ import 'adjustment_panels.dart';
 import 'crop_overlay.dart';
 import 'editor_controller.dart';
 import 'export_sheet.dart';
+import 'straighten_grid.dart';
 
 /// Width from which controls sit beside the photo instead of below it.
 const _wideLayout = 840.0;
@@ -194,7 +195,11 @@ class _PreviewArea extends StatelessWidget {
                 semanticLabel: c.comparing ? 'Original photo' : 'Edited photo',
               );
         if (preview != null && !c.cropping) {
-          image = InteractiveViewer(maxScale: 6, child: Center(child: image));
+          image = _ZoomablePhoto(
+            size: Size(preview.width.toDouble(), preview.height.toDouble()),
+            showGrid: c.straightening,
+            child: image,
+          );
           // Press and hold the photo to see the original. The Listener ends the compare
           // however the press ends, even if the long press was taken over by a pinch.
           image = Listener(
@@ -220,6 +225,7 @@ class _PreviewArea extends StatelessWidget {
                 margin: margin,
                 crop: c.draftCrop,
                 aspect: c.cropAspect,
+                gridDivisions: c.straightening ? StraightenGrid.divisions : 3,
                 onChanged: c.updateCrop,
               ),
             if (preview == null && c.error == null)
@@ -245,6 +251,44 @@ class _PreviewArea extends StatelessWidget {
           ],
         );
       }),
+    );
+  }
+}
+
+/// The photo with zoom and pan, and the level grid on top while straightening.
+class _ZoomablePhoto extends StatefulWidget {
+  const _ZoomablePhoto({required this.size, required this.showGrid, required this.child});
+
+  /// Pixel size of the photo.
+  final Size size;
+  final bool showGrid;
+  final Widget child;
+
+  @override
+  State<_ZoomablePhoto> createState() => _ZoomablePhotoState();
+}
+
+class _ZoomablePhotoState extends State<_ZoomablePhoto> {
+  final _zoom = TransformationController();
+
+  @override
+  void dispose() {
+    _zoom.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Stack(
+      fit: StackFit.expand,
+      children: [
+        InteractiveViewer(
+          transformationController: _zoom,
+          maxScale: 6,
+          child: Center(child: widget.child),
+        ),
+        if (widget.showGrid) StraightenGrid(photoSize: widget.size, zoom: _zoom),
+      ],
     );
   }
 }

@@ -13,7 +13,7 @@ A simple, self-hosted photo editor: a lightweight Lightroom replacement. It runs
 - **Light:** exposure, contrast, highlights, shadows, whites, blacks
 - **Color:** temperature, tint, vibrance, saturation
 - **Detail:** sharpness and radius
-- **Crop & rotate:** free or fixed-aspect crop, 90° rotation, flips, straighten
+- **Crop & rotate:** free or fixed-aspect crop, 90° rotation, flips, straighten with a level grid
 - **Camera RAW** (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2 and more), decoded on the server
 - **Export** to JPEG, PNG, WebP (lossless) or TIFF at full resolution, with the photo's EXIF metadata
 - Undo/redo and autosave; hold the photo to compare with the original; reset any slider on its own

@@ -160,7 +160,7 @@ fn client_address(request: &Request, trusted: &TrustedProxies) -> IpAddr {
 
 fn too_many_wrong_tokens(wait: Duration) -> Response {
     // Rounded up, so that a client that waits this long isn't refused again.
-    let seconds = wait.as_nanos().div_ceil(1_000_000_000).max(1);
+    let seconds = wait.as_secs_f64().ceil() as u64;
     let unit = if seconds == 1 { "second" } else { "seconds" };
     let message = format!("Too many wrong tokens. Try again in {seconds} {unit}.");
     (

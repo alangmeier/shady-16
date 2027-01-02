@@ -90,6 +90,8 @@ The Android and iOS apps join the releases at v1.0 (see [Mobile apps](#mobile-ap
 - `scripts/sync-docs.mjs` turns the top-level `docs/*.md` of a release into pages: it adds the title from each H1 and rewrites links (`edit-format.md` to the page, files outside `docs/` to GitHub). `docs/superpowers/` is never published. The page "Quick start" is that section of the README.
 - `scripts/build.mjs` builds one site per version, each with its own search.
 
+Diagrams are [Mermaid](https://mermaid.js.org) code blocks, which GitHub and the site both draw. Keep them narrow enough for a phone.
+
 Add a new page to the sidebar in `docs-site/astro.config.mjs`. It appears in the versions that have it.
 
 Work on it with Node 22 or newer:
@@ -113,7 +115,7 @@ CI builds it on every push and pull request and keeps `dist/` as the `docs-site`
 - Keep `core` dependency-free and side-effect-free. Every new adjustment needs: a field in `Recipe` with a documented range, clamping in `sanitized()`, tests (identity at default, direction of effect, no panic at the extremes), the DTO field in `server/src/recipe_dto.rs`, a row in `docs/edit-format.md`, and a `SliderSpec` in `app/lib/models/recipe.dart`.
 - Library adapters are read-only. Never add a write path to a library.
 - The edit format only grows; see [edit-format.md](edit-format.md).
-- Update the docs in the same commit as the behavior.
+- Update the docs in the same commit as the behavior. That includes the diagrams in [architecture.md](architecture.md): a change to a flow they show updates its diagram.
 - `Cargo.lock` and `app/pubspec.lock` are committed, and CI and the Docker build refuse to change them (`--locked`, `--enforce-lockfile`). See [Dependencies](#dependencies) for updates.
 - Flutter is pinned (`FLUTTER_VERSION` in `.github/workflows/ci.yml` and the `Dockerfile`), because `pubspec.lock` depends on the Flutter version. To upgrade, change both, run `flutter pub get` with that version and commit `pubspec.lock`. Use the same version locally.
 

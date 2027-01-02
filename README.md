@@ -58,7 +58,7 @@ Read it on [docs.shady-16.com](https://docs.shady-16.com), where you can choose 
 | | |
 |---|---|
 | [Configuration](docs/configuration.md) | config file, environment variables, libraries |
-| [Architecture](docs/architecture.md) | components, data flow, design decisions |
+| [Architecture](docs/architecture.md) | how it works inside, with diagrams; design decisions |
 | [Edit format](docs/edit-format.md) | the sidecar JSON, the stable contract |
 | [API](docs/api.md) | HTTP endpoints used by the apps |
 | [Development](docs/development.md) | building, testing, conventions, roadmap |

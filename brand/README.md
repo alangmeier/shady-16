@@ -31,7 +31,7 @@ The Orchid palette is the dark theme of the app (`OrchidColors` in `app/lib/app.
 
 Photos in the app lie on black, `#000000`.
 
-Only the docs site also has a light mode. Its accent is `#8A3F9B`, because `#B165C1` is too pale for links on white.
+Only the docs site also has a light mode. Its accent is `#8A3F9B`, because `#B165C1` is too pale for links on white. The diagrams in the docs use both modes: their colours are in `docs/diagrams/theme.d2`.
 
 ## Exports
 

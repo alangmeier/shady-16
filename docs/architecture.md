@@ -1,18 +1,8 @@
 # Architecture
 
-```
- Browser / Android / iOS            Shady 16 server (Rust, one binary)         Libraries (read-only)
-┌──────────────────────┐   HTTP   ┌──────────────────────────────────┐       ┌───────────────────┐
-│ Flutter app  (app/)  │ ───────► │ api.rs     REST under /api       │ ────► │ Folder on disk    │
-│  library grid        │          │ library/   adapters              │ ────► │ Immich (REST API) │
-│  editor + sliders    │ ◄─────── │ store.rs   edit sidecars (JSON)  │       └───────────────────┘
-│  sends recipes,      │  JPEG    │ state.rs   caches, thumbnails    │
-│  shows previews      │          │ imaging.rs decode / encode       │       ┌───────────────────┐
-└──────────────────────┘          │      │                           │ ────► │ data_dir/edits    │
-                                  │      ▼                           │       │ data_dir/thumbs   │
-                                  │ shady-core (core/): pipeline     │       └───────────────────┘
-                                  └──────────────────────────────────┘
-```
+The app shows photos and edits recipes, the server does the work, and the core computes the pixels. The server only reads from the libraries. Everything it writes goes to its own data directory.
+
+![Diagram: the app sends recipes to the server and gets JPEGs back. Inside the server, api.rs uses store.rs for edits and state.rs for the rest, which uses the library adapters and the core. Edits and thumbnails go to data_dir; libraries are only read.](diagrams/overview.svg)
 
 ## Components
 
@@ -21,6 +11,46 @@
 **`server/` (shady-server, binary `shady`):** everything with side effects. It reads photos through library adapters, decodes them (EXIF orientation applied; camera RAW via `rawler`, demosaiced with the camera's white balance and color matrix into linear sRGB), runs the core, encodes results, stores edits and serves the web app.
 
 **`app/`:** one Flutter codebase for the web, Android and iOS. It never processes pixels; it edits a recipe and displays what the server renders.
+
+## Inside the app
+
+`lib/app.dart` starts the app. Without a saved server address it shows the connect screen, otherwise the library, and a photo opens in the editor. Each folder in `app/lib/` has one job:
+
+| Folder | Responsible for |
+|---|---|
+| `settings/` | The connect screen, and the saved server address and token |
+| `library/` | The photo grid and its thumbnails |
+| `editor/` | The editor: controls, crop, export, and the state of the session in `editor_controller.dart` |
+| `widgets/` | Controls that know nothing about the editor, such as the slider |
+| `api/` | The only place that talks to the server |
+| `models/` | Plain data: recipes, slider ranges, libraries and photos |
+
+An arrow means "uses". `models/` is at the bottom: it uses no other folder, and all except `settings/` use it.
+
+![Diagram: app.dart uses settings and library, library uses editor, all three folders use api, editor uses widgets, and api and widgets use models.](diagrams/app.svg)
+
+## From slider to preview
+
+Moving a slider changes the recipe in `EditorController`, which asks the server for a new preview right away and saves the recipe a little later.
+
+![Diagram: the slider gives the controller a new value, which requests a preview from the server. Newer values wait, and the newest is requested when the first preview arrives. After 0.8 seconds without a change, the controller saves the edit.](diagrams/preview.svg)
+
+- **Latest wins.** Only one preview request runs at a time. Changes made meanwhile don't queue up: when the preview arrives, the app asks for the newest recipe only.
+- **Working copy.** The server passes the recipe to the core with a smaller copy of the photo that it keeps in memory. The first preview of a photo takes longer, because the original has to be read and decoded for it.
+- **Autosave.** The app saves 0.8 seconds after the last change, and right away when the editor closes. Saves run one after the other, so an older recipe never replaces a newer one.
+- **Compare.** When no preview is waiting, the app also fetches one without the light, color and detail edits, so that holding the photo shows it at once.
+
+## How an edit is stored
+
+An edit belongs to a photo through two ids: that of the library, from the configuration, and that of the photo in it, the asset id. Together they give the path of the edit file, so the server finds the edit again without an index or a database.
+
+![Diagram: the photo's path or Immich UUID becomes its asset id, whose SHA-256 names the edit file. The editor reads the recipe from that file and saves it there.](diagrams/edit-storage.svg)
+
+- **Saving** writes a temporary file and renames it over the old one, so a crash never leaves half an edit. A recipe without any change deletes the file.
+- **Opening** computes the same path. No file there means the photo has no edit. A file from a newer format version is refused, not misread.
+- **Moving or renaming** a photo in a folder library changes its path and so its asset id, and its edit is no longer found. The same happens to a whole library when its id changes.
+
+[Edit format](edit-format.md) describes what is in the file.
 
 ## Key decisions
 
@@ -44,7 +74,9 @@ Whether every user can open every library is still open; the plan for v0.5 is ye
 
 ## Pipeline
 
-Applied in this order (`core/src/pipeline.rs`):
+The core applies a recipe in a fixed order (`core/src/pipeline.rs`), whatever order the edits were made in:
+
+![Diagram: the decoded photo is shrunk for previews and thumbnails, then goes through geometry, light, color and detail.](diagrams/pipeline.svg)
 
 1. **Geometry:** quarter turns and flips (exact), straighten (bilinear, auto-cropped to the largest same-aspect rectangle), crop.
 2. **Light:** exposure scales linear light. Whites/blacks, contrast, shadows and highlights form one monotonic tone curve on perceptual luminance; pixels are scaled by the luminance ratio, so hue is kept.

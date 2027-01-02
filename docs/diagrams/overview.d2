@@ -1,0 +1,26 @@
+...@theme
+direction: down
+**.style.border-radius: 8
+**.style.stroke-width: 1
+
+app: "App (app/)\nweb, Android, iOS"
+server: Server (server/) {
+  style.font-size: 18
+  api: "api.rs\nREST under /api"
+  store: "store.rs\nedits"
+  state: "state.rs\ndecoding, caches"
+  adapters: "library/\nadapters"
+  core: "Core (core/)\nimage pipeline"
+  api -> store
+  api -> state
+  state -> adapters
+  state -> core
+}
+data: "data_dir\nedits, thumbnails" {shape: cylinder}
+libraries: "Libraries\nfolder, Immich" {shape: cylinder}
+
+app -> server.api: recipe
+server.api -> app: JPEG
+server.store -> data
+server.state -> data
+server.adapters -> libraries: only reads {style.stroke-dash: 4}

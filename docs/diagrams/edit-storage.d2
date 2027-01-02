@@ -1,0 +1,19 @@
+...@theme
+direction: down
+*.style.border-radius: 8
+*.style.stroke-width: 1
+
+photo: Photo
+path: "Asset id:\nits path, as Base64"
+uuid: "Asset id:\nits UUID in Immich"
+hash: "SHA-256\nof the asset id"
+file: "data_dir/edits/\nlibrary id/hash.json" {shape: cylinder}
+recipe: Recipe in the editor
+
+photo -> path: folder
+photo -> uuid: Immich
+path -> hash
+uuid -> hash
+hash -> file
+file -> recipe: opened again
+recipe -> file: saved

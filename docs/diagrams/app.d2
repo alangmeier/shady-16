@@ -1,0 +1,22 @@
+...@theme
+direction: down
+*.style.border-radius: 8
+*.style.stroke-width: 1
+
+main: app.dart
+settings: settings/
+library: library/
+editor: editor/
+widgets: widgets/
+api: api/
+models: models/
+
+main -> settings
+main -> library
+library -> editor
+settings -> api
+library -> api
+editor -> api
+editor -> widgets
+api -> models
+widgets -> models

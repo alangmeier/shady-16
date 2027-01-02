@@ -30,24 +30,34 @@ export function listTags(repo) {
   return git(repo, 'tag', '--list', 'v*').split('\n').filter(Boolean);
 }
 
-/** Reads the README and the top-level docs as they were at `tag`. */
+/** Reads the README, the top-level docs and their diagrams as they were at `tag`. */
 export function docsAtTag(repo, tag) {
-  const names = git(repo, 'ls-tree', '--name-only', tag, 'docs/')
-    .split('\n')
-    .filter((path) => path.endsWith('.md'))
-    .map((path) => path.slice('docs/'.length));
+  const read = (dir, extension) =>
+    Object.fromEntries(
+      git(repo, 'ls-tree', '--name-only', tag, dir)
+        .split('\n')
+        .filter((path) => path.endsWith(extension))
+        .map((path) => [path.slice(dir.length), git(repo, 'show', `${tag}:${path}`)]),
+    );
   return {
     readme: git(repo, 'show', `${tag}:README.md`),
-    docs: Object.fromEntries(names.map((name) => [name, git(repo, 'show', `${tag}:docs/${name}`)])),
+    docs: read('docs/', '.md'),
+    diagrams: read('docs/diagrams/', '.svg'),
   };
 }
 
-/** Reads the README and the top-level docs as they are on disk. */
+/** Reads the same as they are on disk. */
 export async function docsOnDisk(repo) {
-  const names = (await readdir(join(repo, 'docs'), { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
-    .map((entry) => entry.name);
-  const docs = {};
-  for (const name of names) docs[name] = await readFile(join(repo, 'docs', name), 'utf8');
-  return { readme: await readFile(join(repo, 'README.md'), 'utf8'), docs };
+  const read = async (dir, extension) => {
+    const files = {};
+    for (const name of await readdir(join(repo, dir))) {
+      if (name.endsWith(extension)) files[name] = await readFile(join(repo, dir, name), 'utf8');
+    }
+    return files;
+  };
+  return {
+    readme: await readFile(join(repo, 'README.md'), 'utf8'),
+    docs: await read('docs', '.md'),
+    diagrams: await read('docs/diagrams', '.svg'),
+  };
 }

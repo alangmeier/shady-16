@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import { mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -59,6 +59,11 @@ test('rewrites links in pages from the root of the repository', () => {
   assert.ok(out.includes(`[a](../configuration/#https) [b](${R}/blob/main/LICENSE)`), out);
 });
 
+test('keeps diagrams next to the page', () => {
+  const out = convertDoc('![A diagram](diagrams/app.svg)\n', 'a.md');
+  assert.ok(out.includes('![A diagram](./diagrams/app.svg)'), out);
+});
+
 test('puts the banner in the frontmatter', () => {
   const out = convertDoc('# A\n', 'a.md', { banner: 'See the <a href="/a/">latest</a>.' });
   assert.ok(out.includes('banner: {"content":"See the <a href=\\"/a/\\">latest</a>."}\n---'), out);
@@ -76,11 +81,18 @@ test('syncDocs writes the pages and replaces old ones', async () => {
   try {
     await writeFile(join(out, 'old.md'), 'old');
     await writeFile(join(out, 'index.mdx'), 'index');
-    const source = { readme: '## Quick start\nRun it.\n', docs: { 'a.md': '# A\n', 'b.md': '# B\n' } };
+    await mkdir(join(out, 'diagrams'));
+    await writeFile(join(out, 'diagrams/old.svg'), 'old');
+    const source = {
+      readme: '## Quick start\nRun it.\n',
+      docs: { 'a.md': '# A\n', 'b.md': '# B\n' },
+      diagrams: { 'd.svg': '<svg/>' },
+    };
 
     await syncDocs(source, out, { bannerFor: (page) => (page === 'b' ? 'Old' : undefined) });
     assert.deepEqual(pageNames(source), ['a', 'b', 'quick-start']);
-    assert.deepEqual((await readdir(out)).sort(), ['a.md', 'b.md', 'index.mdx', 'quick-start.md']);
+    assert.deepEqual((await readdir(out)).sort(), ['a.md', 'b.md', 'diagrams', 'index.mdx', 'quick-start.md']);
+    assert.deepEqual(await readdir(join(out, 'diagrams')), ['d.svg']);
     assert.equal(await readFile(join(out, 'index.mdx'), 'utf8'), 'index');
     assert.ok((await readFile(join(out, 'a.md'), 'utf8')).startsWith('---\ntitle: "A"\n---\n'));
     assert.ok((await readFile(join(out, 'b.md'), 'utf8')).includes('banner: {"content":"Old"}'));

@@ -92,6 +92,7 @@ jobs:
           cache-dependency-path: docs-site/package-lock.json
       - run: npm ci
       - run: npm test
+      - run: npm run diagrams -- --check
       - run: npm run build -- --unreleased
       - run: npm run check
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

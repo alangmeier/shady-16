@@ -65,7 +65,7 @@ Exports in every format carry the original's EXIF metadata (`server/src/metadata
 
 A photo that is edited from Immich's rendition still gets the metadata of its original file, if that can be read, otherwise that of the rendition.
 
-## Limits (v0.1)
+## Limits
 
 - Exports carry EXIF metadata only, not XMP or IPTC.
 - Up to 4 requests are decoded or rendered at the same time, and each render uses several threads. When all 4 are busy, they share the CPU cores and each one takes longer. Thumbnails use at most 3 of the 4, so a photo can be opened and edited while a new library is still filling its grid. On a server with one CPU core there is a single place, so each preview may wait for one thumbnail, and the first one of a photo for two: it takes a place to read the photo, then another to render it.

@@ -39,7 +39,7 @@ echo "Enter in the app:  $token"
 echo "SHADY_AUTH_TOKEN:  sha256:$(printf %s "$token" | openssl dgst -sha256 -r | cut -d' ' -f1)"
 ```
 
-Keep the token in a password manager: it can't be recovered from the hash. Don't hash a short or reused password this way, because it can be guessed from its hash. To hash a token you already use, replace the first line with `read -rs token`, then type it and press Enter.
+Keep the token in a password manager: it can't be recovered from the hash, and the password manager can fill it in the app. Don't hash a short or reused password this way, because it can be guessed from its hash. To hash a token you already use, replace the first line with `read -rs token`, then type it and press Enter.
 
 A plain token in `auth_token` still works, but the server warns about it in the log when it starts. The app always asks for the token, never the hash, and remembers it on the device.
 

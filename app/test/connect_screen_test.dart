@@ -38,6 +38,12 @@ void main() {
     }
   });
 
+  testWidgets('offers only the token to password managers', (tester) async {
+    await enter(tester, address: '', token: '');
+    expect(tester.widget<TextField>(find.byType(TextField).first).autofillHints, isNull);
+    expect(tester.widget<TextField>(find.byType(TextField).last).autofillHints, [AutofillHints.password]);
+  });
+
   testWidgets('fits a small phone with large text', (tester) async {
     tester.view.physicalSize = const Size(320, 568);
     tester.view.devicePixelRatio = 1;

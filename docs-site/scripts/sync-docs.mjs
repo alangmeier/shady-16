@@ -4,15 +4,19 @@
 // frontmatter Starlight needs and rewrites relative links for the site:
 // `edit-format.md#x` -> `../edit-format/#x`, and links to files outside docs/
 // (`../shady.example.toml`) -> the file on GitHub. Only top-level files are
-// published, so docs/superpowers/ never reaches the site.
-import { mkdir, readdir, readFile, rm, writeFile } from 'node:fs/promises';
+// published, so docs/superpowers/ never reaches the site. The "Quick start" page
+// is that section of the README.
+import { mkdir, readdir, rm, writeFile } from 'node:fs/promises';
 import { basename, join, posix } from 'node:path';
-import { fileURLToPath } from 'node:url';
 
+const REPO_URL = 'https://github.com/alangmeier/shady-16';
 const SCHEME = /^[a-z][a-z0-9+.-]*:/i;
 
-/** Rewrites one relative link target for the site; returns other targets unchanged. */
-function rewriteTarget(target, repoUrl) {
+/**
+ * Rewrites one relative link target for the site; returns other targets unchanged.
+ * `from.dir` is the folder of the file with the link, `from.ref` the tag or branch it is from.
+ */
+function rewriteTarget(target, from) {
   if (target === '' || target.startsWith('#') || target.startsWith('/') || SCHEME.test(target)) {
     return target;
   }
@@ -20,33 +24,32 @@ function rewriteTarget(target, repoUrl) {
   const path = hashAt === -1 ? target : target.slice(0, hashAt);
   const hash = hashAt === -1 ? '' : target.slice(hashAt);
   if (path === '') return target;
-  if (!path.includes('/') && path.endsWith('.md')) {
-    return `../${path.slice(0, -'.md'.length)}/${hash}`;
-  }
-  const resolved = posix.normalize(posix.join('docs', path));
+  const resolved = posix.normalize(posix.join(from.dir, path));
   if (resolved.startsWith('../')) return target; // outside the repository
-  return `${repoUrl}/blob/main/${resolved}${hash}`;
+  const page = resolved.match(/^docs\/([^/]+)\.md$/);
+  if (page) return `../${page[1]}/${hash}`;
+  return `${REPO_URL}/blob/${from.ref}/${resolved}${hash}`;
 }
 
 /** Rewrites `](target)` links in text that contains no code. */
-function rewriteLinks(text, repoUrl) {
+function rewriteLinks(text, from) {
   return text.replace(/\]\(([^)\s]*)((?:\s+"[^"]*")?)\)/g, (_, target, title) =>
-    `](${rewriteTarget(target, repoUrl)}${title})`,
+    `](${rewriteTarget(target, from)}${title})`,
   );
 }
 
 /** Rewrites links in one line, skipping inline code spans. */
-function rewriteLine(line, repoUrl) {
+function rewriteLine(line, from) {
   let out = '';
   let rest = line;
   for (;;) {
     const open = rest.match(/`+/);
-    if (!open) return out + rewriteLinks(rest, repoUrl);
+    if (!open) return out + rewriteLinks(rest, from);
     const start = open.index;
     const ticks = open[0];
     const end = rest.indexOf(ticks, start + ticks.length);
-    if (end === -1) return out + rewriteLinks(rest, repoUrl);
-    out += rewriteLinks(rest.slice(0, start), repoUrl) + rest.slice(start, end + ticks.length);
+    if (end === -1) return out + rewriteLinks(rest, from);
+    out += rewriteLinks(rest.slice(0, start), from) + rest.slice(start, end + ticks.length);
     rest = rest.slice(end + ticks.length);
   }
 }
@@ -59,9 +62,10 @@ function titleFromFileName(fileName) {
 /**
  * Returns `markdown` (the contents of docs/`fileName`) as a Starlight page:
  * frontmatter with the H1 as title (or one derived from the file name), the
- * H1 removed, and relative links rewritten for the site.
+ * H1 removed, and relative links rewritten for the site. `banner` is HTML for the
+ * bar above the page.
  */
-export function convertDoc(markdown, fileName, repoUrl) {
+export function convertDoc(markdown, fileName, { ref = 'main', dir = 'docs', banner } = {}) {
   const lines = markdown.split('\n');
   let title = titleFromFileName(fileName);
 
@@ -84,35 +88,43 @@ export function convertDoc(markdown, fileName, repoUrl) {
       fence = marker[1];
       return line;
     }
-    return rewriteLine(line, repoUrl);
+    return rewriteLine(line, { ref, dir });
   });
 
-  return `---\ntitle: ${JSON.stringify(title)}\n---\n\n${body.join('\n')}`;
+  const frontmatter = [`title: ${JSON.stringify(title)}`];
+  if (banner) frontmatter.push(`banner: ${JSON.stringify({ content: banner })}`);
+  return `---\n${frontmatter.join('\n')}\n---\n\n${body.join('\n')}`;
+}
+
+/** Returns the README's "Quick start" section as a page of its own, with an H1. */
+export function quickStart(readme) {
+  const lines = readme.split('\n');
+  const start = lines.findIndex((line) => line.startsWith('## Quick start'));
+  if (start === -1) throw new Error('README.md has no "## Quick start" section');
+  const length = lines.slice(start + 1).findIndex((line) => line.startsWith('## '));
+  const body = lines.slice(start + 1, length === -1 ? undefined : start + 1 + length);
+  return `# Quick start\n${body.join('\n')}`;
+}
+
+/** Returns the page names (`configuration`, ...) that `source` will have on the site. */
+export function pageNames(source) {
+  return ['quick-start', ...Object.keys(source.docs).map((name) => basename(name, '.md'))].sort();
 }
 
 /**
- * Converts every docsDir/*.md (top level only) into outDir/<name>.md, after
- * deleting the *.md pages already in outDir (other files, like index.mdx, stay).
- * Returns the written file names, sorted.
+ * Writes the pages of `source` (see versions.mjs) into outDir, after deleting the *.md
+ * pages already there (other files, like index.mdx, stay). `bannerFor` returns the
+ * banner of a page, given its name.
  */
-export async function syncDocs(docsDir, outDir, repoUrl) {
+export async function syncDocs(source, outDir, { ref = 'main', bannerFor = () => undefined } = {}) {
   await mkdir(outDir, { recursive: true });
   for (const entry of await readdir(outDir, { withFileTypes: true })) {
     if (entry.isFile() && entry.name.endsWith('.md')) await rm(join(outDir, entry.name));
   }
-
-  const names = (await readdir(docsDir, { withFileTypes: true }))
-    .filter((entry) => entry.isFile() && entry.name.endsWith('.md'))
-    .map((entry) => entry.name)
-    .sort();
-  for (const name of names) {
-    const markdown = await readFile(join(docsDir, name), 'utf8');
-    await writeFile(join(outDir, name), convertDoc(markdown, name, repoUrl));
-  }
-  return names;
-}
-
-if (process.argv[1] === fileURLToPath(import.meta.url)) {
-  const written = await syncDocs('../docs', 'src/content/docs', 'https://github.com/alangmeier/shady-16');
-  console.log(`Synced ${written.length} docs: ${written.join(', ')}`);
+  const write = (fileName, markdown, dir) => {
+    const banner = bannerFor(basename(fileName, '.md'));
+    return writeFile(join(outDir, fileName), convertDoc(markdown, fileName, { ref, dir, banner }));
+  };
+  await write('quick-start.md', quickStart(source.readme), '.');
+  for (const [fileName, markdown] of Object.entries(source.docs)) await write(fileName, markdown, 'docs');
 }

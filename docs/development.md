@@ -82,17 +82,31 @@ The Android and iOS apps join the releases at v1.0 (see [Mobile apps](#mobile-ap
 
 ## Docs site
 
-`docs/` is the source of the documentation site: plain Markdown that also reads well on GitHub. `docs-site/` is an [Astro Starlight](https://starlight.astro.build) project; its `scripts/sync-docs.mjs` copies the top-level `docs/*.md` into `docs-site/src/content/docs/`, adds the title from each H1 and rewrites links (`edit-format.md` to the page, files outside `docs/` to GitHub). `docs/superpowers/` is never published. Add a new page to the sidebar in `docs-site/astro.config.mjs`.
+[docs.shady-16.com](https://docs.shady-16.com) shows the docs of each release. A menu at the top switches between them.
 
-Preview it with Node 22 or newer:
+`docs/` is the source: plain Markdown that also reads well on GitHub. `docs-site/` is an [Astro Starlight](https://starlight.astro.build) project that builds the site from it:
+
+- `scripts/versions.mjs` picks the releases from the Git tags: the newest patch of each minor version, without pre-releases. The latest one is at `/`, older ones are at `/v0.1/` and so on.
+- `scripts/sync-docs.mjs` turns the top-level `docs/*.md` of a release into pages: it adds the title from each H1 and rewrites links (`edit-format.md` to the page, files outside `docs/` to GitHub). `docs/superpowers/` is never published. The page "Quick start" is that section of the README.
+- `scripts/build.mjs` builds one site per version, each with its own search.
+
+Add a new page to the sidebar in `docs-site/astro.config.mjs`. It appears in the versions that have it.
+
+Work on it with Node 22 or newer:
 
 ```sh
 cd docs-site
 npm install
-npm run dev     # npm test for the sync script, npm run build for dist/
+npm run dev                       # the docs on disk, without the other versions
+git fetch --tags                  # the build needs the release tags
+npm run build -- --unreleased     # all releases and the docs on disk
+npm run preview                   # shows the build with the headers and redirects of the live site
+npm test
 ```
 
-CI builds it on every push and pull request and keeps `dist/` as the `docs-site` artifact for 7 days. Deployment to `docs.<domain>` starts at v0.1.
+CI builds it on every push and pull request and keeps `dist/` as the `docs-site` artifact for 7 days.
+
+`.github/workflows/docs.yml` deploys it to Cloudflare after each release and when `docs-site/` changes on `main`. So a correction in `docs/` goes live with the next release, a patch release if it can't wait. The workflow takes `CLOUDFLARE_API_TOKEN` and `CLOUDFLARE_ACCOUNT_ID` from the GitHub environment `docs`, which only `main` and `v*` tags may use. The token needs *Workers / Admin* on the account for the first deploy, which creates the Worker, and *Workers Routes / Write* on the domain. After that, *Editor* on the Worker `docs` is enough.
 
 ## Conventions
 

@@ -1,0 +1,70 @@
+---
+// Starlight's site title, with the version menu next to it. It sits here because this part of the
+// header also shows on phones.
+import Default from '@astrojs/starlight/components/SiteTitle.astro';
+
+import { current, versions } from '../versions.json';
+
+const base = versions.find(({ name }) => name === current)!.base;
+const page = Astro.url.pathname.slice(base.length).replace(/\/$/, '');
+const options = versions.map((version) => ({
+  label: version.label,
+  selected: version.name === current,
+  // The same page in the other version, or its home page if it doesn't have that page.
+  href: version.pages.includes(page) ? `${version.base}${page}/` : version.base,
+}));
+---
+
+<Default />
+<version-select>
+  <select aria-label="Version of the documentation" autocomplete="off">
+    {options.map(({ label, selected, href }) => <option value={href} selected={selected}>{label}</option>)}
+  </select>
+</version-select>
+
+<style>
+  version-select {
+    display: flex;
+    align-items: center;
+    margin-inline-start: 0.75rem;
+  }
+
+  select {
+    min-height: 2.25rem;
+    padding-inline: 0.5rem;
+    border: 1px solid var(--sl-color-gray-5);
+    border-radius: 0.5rem;
+    background-color: var(--sl-color-black);
+    color: var(--sl-color-gray-1);
+    font-size: var(--sl-text-sm);
+    cursor: pointer;
+  }
+
+  select:hover {
+    border-color: var(--sl-color-gray-2);
+  }
+
+  /* No room for the name on very small phones: the logo stays, and screen readers still get the name. */
+  @media (max-width: 22.5rem) {
+    :global(.site-title span) {
+      position: absolute;
+      clip-path: inset(50%);
+    }
+  }
+</style>
+
+<script>
+  customElements.define(
+    'version-select',
+    class extends HTMLElement {
+      connectedCallback() {
+        const select = this.querySelector('select')!;
+        select.addEventListener('change', () => location.assign(select.value));
+        // After "Back", browsers may restore the page with the other version still chosen.
+        addEventListener('pageshow', () => {
+          select.selectedIndex = [...select.options].findIndex((option) => option.defaultSelected);
+        });
+      }
+    },
+  );
+</script>

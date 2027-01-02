@@ -1,0 +1,3 @@
+User-agent: *
+Allow: /
+Sitemap: https://docs.shady-16.com/sitemap-index.xml

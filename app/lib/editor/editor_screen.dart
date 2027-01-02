@@ -225,6 +225,7 @@ class _PreviewArea extends StatelessWidget {
                 margin: margin,
                 crop: c.draftCrop,
                 aspect: c.cropAspect,
+                gridDivisions: c.straightening ? StraightenGrid.divisions : 3,
                 onChanged: c.updateCrop,
               ),
             if (preview == null && c.error == null)

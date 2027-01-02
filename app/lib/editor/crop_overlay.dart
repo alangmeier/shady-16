@@ -16,6 +16,7 @@ class CropOverlay extends StatefulWidget {
     required this.margin,
     required this.crop,
     required this.aspect,
+    this.gridDivisions = 3,
     required this.onChanged,
   });
 
@@ -26,6 +27,9 @@ class CropOverlay extends StatefulWidget {
   final EdgeInsets margin;
   final CropRect crop;
   final double? aspect;
+
+  /// How many equal parts the grid splits the frame into, each way.
+  final int gridDivisions;
   final ValueChanged<CropRect> onChanged;
 
   @override
@@ -117,6 +121,7 @@ class _CropOverlayState extends State<CropOverlay> {
               painter: _CropPainter(
                 image: image,
                 crop: crop,
+                gridDivisions: widget.gridDivisions,
                 active: active,
                 accent: Theme.of(context).colorScheme.primary,
               ),
@@ -132,12 +137,14 @@ class _CropPainter extends CustomPainter {
   _CropPainter({
     required this.image,
     required this.crop,
+    required this.gridDivisions,
     required this.active,
     required this.accent,
   });
 
   final Rect image;
   final Rect crop;
+  final int gridDivisions;
 
   /// The handle being dragged or under the pointer.
   final CropHandle? active;
@@ -160,7 +167,7 @@ class _CropPainter extends CustomPainter {
       ..addRect(crop);
     canvas.drawPath(shade, Paint()..color = Colors.black.withValues(alpha: 0.6));
 
-    paintGridLines(canvas, crop, 3);
+    paintGridLines(canvas, crop, gridDivisions);
 
     canvas.drawRect(crop, _stroke(Colors.black.withValues(alpha: 0.5), 3.5));
     canvas.drawRect(crop, _stroke(Colors.white, 1.5));
@@ -203,5 +210,9 @@ class _CropPainter extends CustomPainter {
 
   @override
   bool shouldRepaint(_CropPainter old) =>
-      old.image != image || old.crop != crop || old.active != active || old.accent != accent;
+      old.image != image ||
+      old.crop != crop ||
+      old.gridDivisions != gridDivisions ||
+      old.active != active ||
+      old.accent != accent;
 }

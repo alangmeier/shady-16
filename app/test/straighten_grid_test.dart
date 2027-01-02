@@ -105,20 +105,24 @@ void main() {
     expect(_grid, findsNothing);
   });
 
-  testWidgets('with the crop tool open, only the crop grid is shown', (tester) async {
+  testWidgets('with the crop tool open, the crop grid gets finer instead', (tester) async {
     await _openCropTab(tester);
     await tester.tap(find.text('Crop').last);
     await tester.pumpAndSettle();
     await tester.ensureVisible(_slider);
     await tester.pumpAndSettle();
 
+    int divisions() => tester.widget<CropOverlay>(find.byType(CropOverlay)).gridDivisions;
+    expect(divisions(), 3);
+
     final drag = await tester.startGesture(tester.getCenter(_slider));
     await drag.moveBy(const Offset(30, 0));
     await tester.pump();
-    expect(find.byType(CropOverlay), findsOneWidget);
+    expect(divisions(), StraightenGrid.divisions);
     expect(_grid, findsNothing);
     await drag.up();
     await tester.pump(const Duration(seconds: 1));
+    expect(divisions(), 3);
   });
 
   test('the grid covers the visible part of the photo', () {

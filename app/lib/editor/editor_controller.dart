@@ -47,7 +47,7 @@ class EditorController extends ChangeNotifier {
   /// While true, the photo shows the original (no light, color or detail; same framing).
   bool comparing = false;
 
-  /// While true, a level grid covers the photo to line up horizons and verticals.
+  /// While true, a fine level grid shows on the photo to line up horizons and verticals.
   bool straightening = false;
   Timer? _straightenTimer;
 

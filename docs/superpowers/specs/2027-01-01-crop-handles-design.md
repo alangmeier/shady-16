@@ -28,4 +28,4 @@ Decided on 2027-01-01.
 
 - The edit format is unchanged; this is UI only.
 - The grid is never part of the preview outside the crop tool or of an export, and has no setting.
-- A grid for straightening with the crop tool closed is a separate change.
+- The finer grid while straightening is a separate change.

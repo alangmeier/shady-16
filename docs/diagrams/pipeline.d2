@@ -1,0 +1,14 @@
+...@theme
+direction: down
+*.style.border-radius: 8
+*.style.stroke-width: 1
+
+source: Decoded photo
+shrink: "Shrink\n(previews and thumbnails)" {style.stroke-dash: 4}
+geometry: "1. Geometry\nturn, flip, straighten, crop"
+light: "2. Light\nexposure, then the tone curve"
+color: "3. Color\nwhite balance, saturation, vibrance"
+detail: "4. Detail\nsharpen"
+result: Edited image
+
+source -> shrink -> geometry -> light -> color -> detail -> result

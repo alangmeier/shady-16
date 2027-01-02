@@ -27,6 +27,7 @@ test('reads the top-level docs of a tag and of the disk', async () => {
     execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...args]);
   try {
     await mkdir(join(repo, 'docs/superpowers'), { recursive: true });
+    await mkdir(join(repo, 'docs/diagrams'));
     await writeFile(join(repo, 'README.md'), 'readme 1');
     await writeFile(join(repo, 'docs/a.md'), 'a 1');
     await writeFile(join(repo, 'docs/superpowers/x.md'), 'x');
@@ -36,10 +37,16 @@ test('reads the top-level docs of a tag and of the disk', async () => {
     git('tag', '--no-sign', 'v0.1.0');
     await writeFile(join(repo, 'docs/a.md'), 'a 2');
     await writeFile(join(repo, 'docs/b.md'), 'b');
+    await writeFile(join(repo, 'docs/diagrams/d.d2'), 'x -> y');
+    await writeFile(join(repo, 'docs/diagrams/d.svg'), '<svg/>');
 
     assert.deepEqual(listTags(repo), ['v0.1.0']);
-    assert.deepEqual(docsAtTag(repo, 'v0.1.0'), { readme: 'readme 1', docs: { 'a.md': 'a 1' } });
-    assert.deepEqual(await docsOnDisk(repo), { readme: 'readme 1', docs: { 'a.md': 'a 2', 'b.md': 'b' } });
+    assert.deepEqual(docsAtTag(repo, 'v0.1.0'), { readme: 'readme 1', docs: { 'a.md': 'a 1' }, diagrams: {} });
+    assert.deepEqual(await docsOnDisk(repo), {
+      readme: 'readme 1',
+      docs: { 'a.md': 'a 2', 'b.md': 'b' },
+      diagrams: { 'd.svg': '<svg/>' },
+    });
   } finally {
     await rm(repo, { recursive: true, force: true });
   }

@@ -28,6 +28,8 @@ function rewriteTarget(target, from) {
   if (resolved.startsWith('../')) return target; // outside the repository
   const page = resolved.match(/^docs\/([^/]+)\.md$/);
   if (page) return `../${page[1]}/${hash}`;
+  // Astro takes these from next to the page; see syncDocs.
+  if (/^docs\/diagrams\/[^/]+\.svg$/.test(resolved)) return `./${resolved.slice('docs/'.length)}`;
   return `${REPO_URL}/blob/${from.ref}/${resolved}${hash}`;
 }
 
@@ -112,8 +114,8 @@ export function pageNames(source) {
 }
 
 /**
- * Writes the pages of `source` (see versions.mjs) into outDir, after deleting the *.md
- * pages already there (other files, like index.mdx, stay). `bannerFor` returns the
+ * Writes the pages and diagrams of `source` (see versions.mjs) into outDir, after deleting
+ * those already there (other files, like index.mdx, stay). `bannerFor` returns the
  * banner of a page, given its name.
  */
 export async function syncDocs(source, outDir, { ref = 'main', bannerFor = () => undefined } = {}) {
@@ -121,6 +123,11 @@ export async function syncDocs(source, outDir, { ref = 'main', bannerFor = () =>
   for (const entry of await readdir(outDir, { withFileTypes: true })) {
     if (entry.isFile() && entry.name.endsWith('.md')) await rm(join(outDir, entry.name));
   }
+  const diagrams = join(outDir, 'diagrams');
+  await rm(diagrams, { recursive: true, force: true });
+  await mkdir(diagrams);
+  for (const [name, svg] of Object.entries(source.diagrams)) await writeFile(join(diagrams, name), svg);
+
   const write = (fileName, markdown, dir) => {
     const banner = bannerFor(basename(fileName, '.md'));
     return writeFile(join(outDir, fileName), convertDoc(markdown, fileName, { ref, dir, banner }));

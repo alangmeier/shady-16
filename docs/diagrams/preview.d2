@@ -1,0 +1,19 @@
+...@theme
+layout: sequence
+
+slider: Slider
+controller: Controller
+server: Server
+
+slider -> controller: new value
+controller -> server: POST preview
+slider -> controller: newer values
+controller.note1: "waits, keeps\nthe newest" {shape: page; style.stroke-width: 1}
+server.note2: "core renders\nthe recipe" {shape: page; style.stroke-width: 1}
+server -> controller: JPEG, shown {style.stroke-dash: 4}
+controller -> server: POST preview
+server.note3: "renders the\nnewest recipe" {shape: page; style.stroke-width: 1}
+server -> controller: JPEG, shown {style.stroke-dash: 4}
+controller.note4: "0.8 s without\na change" {shape: page; style.stroke-width: 1}
+controller -> server: PUT edit
+server.note5: "writes the\nedit file" {shape: page; style.stroke-width: 1}

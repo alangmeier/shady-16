@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 
 import starlight from '@astrojs/starlight';
 import { defineConfig } from 'astro/config';
-import mermaid from 'astro-mermaid';
 
 // The version of the docs to build. scripts/build.mjs writes this file, and the pages from ../docs,
 // before each build; `npm run dev` and `npm run build` run it.
@@ -25,8 +24,6 @@ export default defineConfig({
   base: version.base,
   outDir: `./dist${version.base}`,
   integrations: [
-    // Draws the diagrams in the browser. Before starlight(), which would show them as code.
-    mermaid({ enableLog: false, mermaidConfig: { sequence: { actorMargin: 20, width: 110, mirrorActors: false } } }),
     starlight({
       title: 'Shady 16',
       logo: { src: './src/assets/logo.svg', alt: '' },

@@ -2,29 +2,7 @@
 
 The app shows photos and edits recipes, the server does the work, and the core computes the pixels. The server only reads from the libraries. Everything it writes goes to its own data directory.
 
-```mermaid
-flowchart TD
-    app["<b>App</b> (app/)<br/>Flutter: web, Android, iOS"]
-    subgraph server ["Server (server/), one binary"]
-        api["api.rs<br/>REST under /api"]
-        store["store.rs<br/>edits"]
-        state["state.rs<br/>decoding, caches"]
-        adapters["library/<br/>adapters"]
-        core["<b>Core</b> (core/)<br/>image pipeline"]
-    end
-    data[("<b>data_dir</b><br/>edits, thumbs")]
-    libraries[("<b>Libraries</b><br/>folder, Immich")]
-
-    app -- "recipe" --> api
-    api -- "JPEG" --> app
-    api --> store
-    api --> state
-    state --> adapters
-    state --> core
-    adapters -- "only reads" --> libraries
-    store --> data
-    state --> data
-```
+![Diagram: the app sends recipes to the server and gets JPEGs back. Inside the server, api.rs uses store.rs for edits and state.rs for the rest, which uses the library adapters and the core. Edits and thumbnails go to data_dir; libraries are only read.](diagrams/overview.svg)
 
 ## Components
 
@@ -49,41 +27,13 @@ flowchart TD
 
 An arrow means "uses". `models/` is at the bottom: it uses no other folder, and all except `settings/` use it.
 
-```mermaid
-flowchart TD
-    main["app.dart"] --> settings["settings/"]
-    main --> library["library/"]
-    library --> editor["editor/"]
-    settings --> api["api/"]
-    library --> api
-    editor --> api
-    editor --> widgets["widgets/"]
-    api --> models["models/"]
-    widgets --> models
-```
+![Diagram: app.dart uses settings and library, library uses editor, all three folders use api, editor uses widgets, and api and widgets use models.](diagrams/app.svg)
 
 ## From slider to preview
 
 Moving a slider changes the recipe in `EditorController`, which asks the server for a new preview right away and saves the recipe a little later.
 
-```mermaid
-sequenceDiagram
-    participant S as Slider
-    participant C as Controller
-    participant A as Server
-    S->>C: new value
-    C->>A: POST preview
-    S->>C: newer values
-    Note over C: waits, keeps<br/>the newest
-    Note over A: core renders<br/>the recipe
-    A-->>C: JPEG, shown
-    C->>A: POST preview
-    Note over A: renders the<br/>newest recipe
-    A-->>C: JPEG, shown
-    Note over C: 0.8 s without<br/>a change
-    C->>A: PUT edit
-    Note over A: writes the<br/>edit file
-```
+![Diagram: the slider gives the controller a new value, which requests a preview from the server. Newer values wait, and the newest is requested when the first preview arrives. After 0.8 seconds without a change, the controller saves the edit.](diagrams/preview.svg)
 
 - **Latest wins.** Only one preview request runs at a time. Changes made meanwhile don't queue up: when the preview arrives, the app asks for the newest recipe only.
 - **Working copy.** The server passes the recipe to the core with a smaller copy of the photo that it keeps in memory. The first preview of a photo takes longer, because the original has to be read and decoded for it.
@@ -94,17 +44,7 @@ sequenceDiagram
 
 An edit belongs to a photo through two ids: that of the library, from the configuration, and that of the photo in it, the asset id. Together they give the path of the edit file, so the server finds the edit again without an index or a database.
 
-```mermaid
-flowchart TD
-    photo["Photo"]
-    photo -- "folder" --> path["asset id:<br/>its path, as Base64"]
-    photo -- "Immich" --> uuid["asset id:<br/>its UUID in Immich"]
-    path --> hash["SHA-256 of the asset id"]
-    uuid --> hash
-    hash --> file[("data_dir/edits/<br/>library/hash.json")]
-    file -- "opened again" --> recipe["Recipe in the editor"]
-    recipe -- "saved" --> file
-```
+![Diagram: the photo's path or Immich UUID becomes its asset id, whose SHA-256 names the edit file. The editor reads the recipe from that file and saves it there.](diagrams/edit-storage.svg)
 
 - **Saving** writes a temporary file and renames it over the old one, so a crash never leaves half an edit. A recipe without any change deletes the file.
 - **Opening** computes the same path. No file there means the photo has no edit. A file from a newer format version is refused, not misread.
@@ -136,15 +76,7 @@ Whether every user can open every library is still open; the plan for v0.5 is ye
 
 The core applies a recipe in a fixed order (`core/src/pipeline.rs`), whatever order the edits were made in:
 
-```mermaid
-flowchart TD
-    source["Decoded photo"] --> shrink["Shrink<br/>(previews and thumbnails)"]
-    shrink --> geometry["<b>1. Geometry</b><br/>turn, flip, straighten, crop"]
-    geometry --> light["<b>2. Light</b><br/>exposure, then the tone curve"]
-    light --> color["<b>3. Color</b><br/>white balance, saturation, vibrance"]
-    color --> detail["<b>4. Detail</b><br/>sharpen"]
-    detail --> result["Edited image"]
-```
+![Diagram: the decoded photo is shrunk for previews and thumbnails, then goes through geometry, light, color and detail.](diagrams/pipeline.svg)
 
 1. **Geometry:** quarter turns and flips (exact), straighten (bilinear, auto-cropped to the largest same-aspect rectangle), crop.
 2. **Light:** exposure scales linear light. Whites/blacks, contrast, shadows and highlights form one monotonic tone curve on perceptual luminance; pixels are scaled by the luminance ratio, so hue is kept.

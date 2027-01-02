@@ -3,6 +3,7 @@ dist/
 .astro/
 # Generated from ../docs by scripts/build.mjs
 src/content/docs/*.md
+src/content/docs/diagrams/
 .wrangler/
 # Written by scripts/build.mjs
 src/versions.json

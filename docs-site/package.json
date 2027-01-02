@@ -8,17 +8,17 @@
   "scripts": {
     "dev": "node scripts/build.mjs --dev && astro dev",
     "build": "node scripts/build.mjs",
+    "diagrams": "node scripts/diagrams.mjs",
     "preview": "wrangler dev",
     "check": "wrangler deploy --dry-run",
     "test": "node --test \"scripts/*.test.mjs\""
   },
   "dependencies": {
     "@astrojs/starlight": "^0.43.4",
-    "astro": "^7.5.3",
-    "astro-mermaid": "^2.2.2",
-    "mermaid": "^12.4.1"
+    "astro": "^7.5.3"
   },
   "devDependencies": {
+    "@d2lang/d2": "0.5.1",
     "wrangler": "4.177.0"
   },
   "overrides": {

@@ -7,8 +7,9 @@ use std::time::{Duration, Instant};
 
 /// Wrong tokens a client may send at once.
 const BURST: u32 = 5;
-/// How long it takes until one wrong token is forgotten.
-const INTERVAL: Duration = Duration::from_secs(10);
+/// How long it takes until one wrong token is forgotten. Long enough that someone who types wrong
+/// tokens by hand is blocked too, as they are also forgotten while typing.
+const INTERVAL: Duration = Duration::from_secs(60);
 /// With more than this left to forget, a client is blocked.
 const TOLERANCE: Duration = Duration::from_secs(INTERVAL.as_secs() * (BURST as u64 - 1));
 /// Bounds the memory an attacker with many addresses can take.
@@ -98,10 +99,20 @@ mod tests {
         let later = start + 4 * SECOND;
         for correct in [false, true, false, true] {
             let refused = limit.judge(client, correct, later);
-            assert_eq!(refused, Err(6 * SECOND), "{correct}");
+            assert_eq!(refused, Err(INTERVAL - 4 * SECOND), "{correct}");
         }
         // The refused ones didn't count.
         assert_eq!(limit.judge(client, true, start + INTERVAL), Ok(()));
+    }
+
+    #[test]
+    fn typing_wrong_tokens_by_hand_leads_to_a_noticeable_wait() {
+        let (limit, client, start) = (TokenLimit::default(), ip("1.2.3.4"), Instant::now());
+        for n in 0..BURST {
+            assert_eq!(limit.judge(client, false, start + n * 5 * SECOND), Ok(()));
+        }
+        let next = start + BURST * 5 * SECOND;
+        assert!(limit.judge(client, true, next).unwrap_err() >= 30 * SECOND);
     }
 
     #[test]

@@ -528,11 +528,14 @@ mod tests {
         for token in ["wrong", "right"] {
             let response = ask(&app, "203.0.113.5", token).await;
             assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS, "{token}");
-            let wait = response.headers()["retry-after"].to_str().unwrap();
-            assert!((1..=10).contains(&wait.parse::<u32>().unwrap()), "{wait}");
+            let wait = response.headers()["retry-after"]
+                .to_str()
+                .unwrap()
+                .to_string();
+            assert!((50..=60).contains(&wait.parse::<u32>().unwrap()), "{wait}");
             let body = axum::body::to_bytes(response.into_body(), 1000).await;
             let body: serde_json::Value = serde_json::from_slice(&body.unwrap()).unwrap();
-            let message = "too many wrong tokens, try again in a moment";
+            let message = format!("Too many wrong tokens. Try again in {wait} seconds.");
             assert_eq!(body, json!({ "error": message }));
         }
         let response = ask(&app, "203.0.113.5", "").await;

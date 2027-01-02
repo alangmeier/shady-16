@@ -106,11 +106,13 @@ impl Library {
         }
     }
 
-    /// The one spelling of a photo's id that names its edit. Doesn't check the id.
-    pub fn canonical_id(&self, asset: &str) -> String {
+    /// The one spelling of a photo's id that names its edit. Fails with `NotFound` for an id that
+    /// can't belong to the library, such as one of a hidden file. Doesn't check that the photo
+    /// exists.
+    pub fn canonical_id(&self, asset: &str) -> AppResult<String> {
         match self {
-            Self::Folder(_) => asset.to_string(),
-            Self::Immich(_) => immich::canonical_id(asset),
+            Self::Folder(_) => folder::relative_path(asset).map(|_| asset.to_string()),
+            Self::Immich(_) => Ok(immich::canonical_id(asset)),
         }
     }
 

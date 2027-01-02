@@ -146,7 +146,7 @@ impl AppState {
     /// through here, so that edits and caches have one key per photo.
     pub fn photo(&self, library: &str, asset: &str) -> AppResult<(&Library, String)> {
         let library = self.library(library)?;
-        Ok((library, library.canonical_id(asset)))
+        Ok((library, library.canonical_id(asset)?))
     }
 
     /// A downscaled copy of the photo for previews, cached in memory.

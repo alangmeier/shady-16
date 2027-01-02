@@ -679,8 +679,8 @@ mod tests {
         (dir, app)
     }
 
-    /// Sends a request about the library `p`. Returns the `Cache-Control` header and the body.
-    async fn call(app: &Router, method: Method, path: &str, body: &str) -> (String, Vec<u8>) {
+    /// Sends a request about the library `p`.
+    async fn send(app: &Router, method: Method, path: &str, body: &str) -> Response {
         let request = Request::builder()
             .method(method)
             .uri(format!("/api/libraries/p/assets{path}"))
@@ -688,7 +688,12 @@ mod tests {
             .header("content-type", "application/json")
             .body(Body::from(body.to_string()))
             .unwrap();
-        let response = app.clone().oneshot(request).await.unwrap();
+        app.clone().oneshot(request).await.unwrap()
+    }
+
+    /// Like `send`, for a request that succeeds. Returns the `Cache-Control` header and the body.
+    async fn call(app: &Router, method: Method, path: &str, body: &str) -> (String, Vec<u8>) {
+        let response = send(app, method, path, body).await;
         assert!(response.status().is_success(), "{path}");
         let cache = response.headers().get("cache-control");
         let cache = cache.map_or("", |c| c.to_str().unwrap()).to_string();
@@ -703,6 +708,40 @@ mod tests {
     /// Base64 of `a.png`.
     const EDIT: &str = "/YS5wbmc/edit";
     const THUMBNAIL: &str = "/YS5wbmc/thumbnail";
+
+    #[tokio::test]
+    async fn a_hidden_photo_is_not_found() {
+        let (dir, app) = one_photo();
+        std::fs::create_dir(dir.path().join(".private")).unwrap();
+        for hidden in [".a.png", ".private/a.png"] {
+            std::fs::copy(dir.path().join("a.png"), dir.path().join(hidden)).unwrap();
+        }
+        // Base64 of `a.png`, `.a.png` and `.private/a.png`.
+        for (id, found) in [
+            ("YS5wbmc", true),
+            ("LmEucG5n", false),
+            ("LnByaXZhdGUvYS5wbmc", false),
+        ] {
+            for (method, path, body) in [
+                (Method::GET, "thumbnail", ""),
+                (Method::GET, "thumbnail?edit=x", ""),
+                (Method::GET, "edit", ""),
+                (Method::PUT, "edit", r#"{"recipe": {}}"#),
+                (Method::DELETE, "edit", ""),
+                (Method::POST, "preview", "{}"),
+                (Method::POST, "export", "{}"),
+            ] {
+                let status = send(&app, method.clone(), &format!("/{id}/{path}"), body)
+                    .await
+                    .status();
+                let as_expected = match found {
+                    true => status.is_success(),
+                    false => status == StatusCode::NOT_FOUND,
+                };
+                assert!(as_expected, "{method} {path} of {id}: {status}");
+            }
+        }
+    }
 
     #[tokio::test]
     async fn an_export_leaves_out_the_location_when_asked() {

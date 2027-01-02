@@ -61,7 +61,7 @@ name = "Photos"
 path = "/photos"
 ```
 
-All JPEG, PNG, WebP, TIFF and camera RAW files (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2, PEF, SRW and other formats supported by [rawler](https://github.com/dnglab/dnglab)) under `path` (recursively), sorted by path. Hidden files and folders are skipped. Shady 16 only reads the folder, so a read-only mount is fine. New files show up within 30 seconds.
+All JPEG, PNG, WebP, TIFF and camera RAW files (CR2, CR3, NEF, ARW, DNG, RAF, ORF, RW2, PEF, SRW and other formats supported by [rawler](https://github.com/dnglab/dnglab)) under `path` (recursively), sorted by path. Hidden files and folders (names starting with a dot) are not part of the library: they are not listed and cannot be opened. Shady 16 only reads the folder, so a read-only mount is fine. New files show up within 30 seconds.
 
 ### Immich
 

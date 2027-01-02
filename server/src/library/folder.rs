@@ -121,25 +121,7 @@ impl FolderLibrary {
     /// Maps an asset id back to a file inside the root, refusing anything that escapes it.
     fn resolve(&self, asset: &str) -> AppResult<PathBuf> {
         let not_found = || AppError::NotFound(format!("asset {asset}"));
-        let rel = URL_SAFE_NO_PAD
-            .decode(asset)
-            .ok()
-            .and_then(|b| String::from_utf8(b).ok())
-            .ok_or_else(not_found)?;
-        let rel_path = Path::new(&rel);
-        // Also refuses other spellings of a listed path, such as `a//b.jpg`: every photo has one
-        // id, so it can only have one edit file.
-        let parts: Option<Vec<&str>> = rel_path
-            .components()
-            .map(|c| match c {
-                Component::Normal(part) => part.to_str(),
-                _ => None,
-            })
-            .collect();
-        if parts.is_none_or(|p| p.join("/") != rel) || !is_supported(rel_path) {
-            return Err(not_found());
-        }
-        let path = self.root.join(rel_path);
+        let path = self.root.join(relative_path(asset)?);
         // Symlinks must not lead outside the library.
         let root = self.root.canonicalize().map_err(|e| self.unavailable(&e))?;
         let real = path.canonicalize().map_err(|e| match e.kind() {
@@ -162,6 +144,31 @@ impl FolderLibrary {
     }
 }
 
+/// The path inside the library that an asset id stands for. Refuses ids that the list of photos can't
+/// contain, without looking at the disk.
+pub fn relative_path(asset: &str) -> AppResult<String> {
+    let not_found = || AppError::NotFound(format!("asset {asset}"));
+    let rel = URL_SAFE_NO_PAD
+        .decode(asset)
+        .ok()
+        .and_then(|b| String::from_utf8(b).ok())
+        .ok_or_else(not_found)?;
+    let rel_path = Path::new(&rel);
+    // Also refuses other spellings of a listed path, such as `a//b.jpg`: every photo has one
+    // id, so it can only have one edit file.
+    let parts: Option<Vec<&str>> = rel_path
+        .components()
+        .map(|c| match c {
+            Component::Normal(part) => part.to_str().filter(|name| !is_hidden(name)),
+            _ => None,
+        })
+        .collect();
+    if parts.is_none_or(|p| p.join("/") != rel) || !is_supported(rel_path) {
+        return Err(not_found());
+    }
+    Ok(rel)
+}
+
 fn scan(root: &Path) -> std::io::Result<Vec<String>> {
     let mut files = Vec::new();
     let mut stack = vec![PathBuf::new()];
@@ -175,7 +182,7 @@ fn scan(root: &Path) -> std::io::Result<Vec<String>> {
         for entry in entries.flatten() {
             let name = entry.file_name();
             let Some(name) = name.to_str() else { continue };
-            if name.starts_with('.') {
+            if is_hidden(name) {
                 continue;
             }
             // file_type does not follow symlinks, so symlinked directories cannot loop.
@@ -194,6 +201,11 @@ fn scan(root: &Path) -> std::io::Result<Vec<String>> {
     }
     files.sort();
     Ok(files)
+}
+
+/// Hidden files, and everything in hidden folders, aren't part of the library.
+fn is_hidden(name: &str) -> bool {
+    name.starts_with('.')
 }
 
 fn is_supported(path: &Path) -> bool {
@@ -288,6 +300,16 @@ mod tests {
         assert!(lib.resolve(&encode_id("")).is_err());
         assert!(lib.resolve("not base64 !").is_err());
         assert!(lib.resolve(&encode_id("x.jpg")).is_ok());
+    }
+
+    #[test]
+    fn refuses_hidden_files_and_folders() {
+        let hidden = [".x.jpg", ".a/x.jpg", "a/.x.jpg", "a/.b/c/x.jpg"];
+        let (_dir, lib) = library_with(&hidden);
+        for rel in hidden {
+            let result = lib.resolve(&encode_id(rel));
+            assert!(matches!(result, Err(AppError::NotFound(_))), "{rel}");
+        }
     }
 
     #[tokio::test]

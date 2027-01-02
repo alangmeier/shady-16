@@ -105,7 +105,7 @@ CI builds it on every push and pull request and keeps `dist/` as the `docs-site`
 
 ## Roadmap
 
-The roadmap is the [GitHub milestones](https://github.com/alangmeier/shady-16/milestones): each v0.x milestone ships as that minor release (see [Versioning](#versioning)), and its issues say what is planned. Ideas for after v1.0 are collected in [issue #43](https://github.com/alangmeier/shady-16/issues/43).
+The roadmap is the [GitHub milestones](https://github.com/alangmeier/shady-16/milestones): each v0.x milestone ships as that minor release (see [Versioning](#versioning)), and its issues say what is planned. Ideas for later are in the milestone [After v1.0](https://github.com/alangmeier/shady-16/milestone/12).
 
 ## Mobile apps (paused until v1.0)
 

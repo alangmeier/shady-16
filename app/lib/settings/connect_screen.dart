@@ -6,6 +6,7 @@ import '../api/shady_api.dart';
 import '../brand_mark.dart';
 import 'network_address.dart';
 import 'server_settings.dart';
+import 'token_field.dart';
 
 /// First-run screen on mobile (and on the web when a token is needed): where is the server?
 class ConnectScreen extends StatefulWidget {
@@ -125,6 +126,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       onChanged: (_) => _wait == null ? null : setState(_endWait),
                       keyboardType: TextInputType.url,
                       autocorrect: false,
+                      // Not a user name: password managers must leave it alone.
+                      autofillHints: null,
                       textInputAction: TextInputAction.next,
                       decoration: const InputDecoration(
                         labelText: 'Server address',
@@ -133,17 +136,10 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       ),
                     ),
                     const SizedBox(height: 12),
-                    TextField(
+                    TokenField(
                       controller: _token,
-                      obscureText: true,
-                      autocorrect: false,
-                      autofillHints: const [AutofillHints.password],
-                      textInputAction: TextInputAction.done,
-                      onSubmitted: (_) => _busy || _blocked ? null : _connect(),
-                      decoration: const InputDecoration(
-                        labelText: 'Token (if the server has one)',
-                        border: OutlineInputBorder(),
-                      ),
+                      label: 'Token (if the server has one)',
+                      onSubmitted: () => _busy || _blocked ? null : _connect(),
                     ),
                     ListenableBuilder(
                       listenable: Listenable.merge([_url, _token]),

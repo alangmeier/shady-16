@@ -3,6 +3,7 @@
 use std::net::IpAddr;
 use std::sync::Arc;
 
+use anyhow::{bail, Result};
 use axum::extract::{Query, Request, State};
 use axum::http::uri::Authority;
 use axum::http::{header, StatusCode, Uri};
@@ -11,28 +12,81 @@ use axum::response::{IntoResponse, Response};
 use axum::Json;
 use serde::Deserialize;
 use serde_json::json;
+use sha2::{Digest, Sha256};
 
 use crate::config::ServerConfig;
+
+/// Starts an `auth_token` that is the hash of the token instead of the token itself.
+const HASH_PREFIX: &str = "sha256:";
+
+/// The SHA-256 hash of the token clients must send.
+///
+/// A fast hash is enough for a long random token, which can't be guessed from it. A slow password
+/// hash would have to run for every image request.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct TokenHash([u8; 32]);
+
+impl TokenHash {
+    /// Reads a non-empty `auth_token`: `sha256:` and 64 hex digits, or a plain token.
+    /// Errors don't repeat the value, because they end up in the log.
+    pub fn from_setting(setting: &str) -> Result<Self> {
+        let Some(hex) = setting.strip_prefix(HASH_PREFIX) else {
+            return Ok(Self::of(setting));
+        };
+        let Some(hash) = parse_hex(hex) else {
+            bail!("auth_token starts with \"{HASH_PREFIX}\", so 64 hex digits must follow");
+        };
+        // Would let in everyone who sends no token.
+        if hash == Self::of("") {
+            bail!("auth_token is the hash of an empty token");
+        }
+        Ok(hash)
+    }
+
+    fn of(token: &str) -> Self {
+        Self(Sha256::digest(token.as_bytes()).into())
+    }
+
+    fn matches(&self, token: &str) -> bool {
+        constant_time_eq(&Self::of(token).0, &self.0)
+    }
+}
+
+fn parse_hex(hex: &str) -> Option<TokenHash> {
+    if hex.len() != 64 || !hex.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return None;
+    }
+    let mut hash = [0; 32];
+    for (i, byte) in hash.iter_mut().enumerate() {
+        *byte = u8::from_str_radix(&hex[2 * i..2 * i + 2], 16).ok()?;
+    }
+    Some(TokenHash(hash))
+}
+
+/// Whether `auth_token` holds the token itself, readable by anyone who sees the configuration.
+pub fn is_plain_token(setting: &str) -> bool {
+    !setting.is_empty() && !setting.starts_with(HASH_PREFIX)
+}
 
 /// How requests are let in. Decided once at startup.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Access {
-    /// Clients must send this token.
-    Token(String),
+    /// Clients must send the token with this hash.
+    Token(TokenHash),
     /// No token. Only these host names, local names and IP addresses are answered, so a website
     /// can't reach the server through a visitor's browser (DNS rebinding).
     Open { allowed_hosts: Vec<String> },
 }
 
 impl Access {
-    pub fn from_config(config: &ServerConfig) -> Self {
-        if config.auth_token.is_empty() {
+    pub fn from_config(config: &ServerConfig) -> Result<Self> {
+        Ok(if config.auth_token.is_empty() {
             Self::Open {
                 allowed_hosts: config.allowed_hosts.clone(),
             }
         } else {
-            Self::Token(config.auth_token.clone())
-        }
+            Self::Token(TokenHash::from_setting(&config.auth_token)?)
+        })
     }
 
     pub fn needs_token(&self) -> bool {
@@ -58,7 +112,7 @@ pub async fn require_token(
     let given = from_header
         .or_else(|| token_from_query(request.uri()))
         .unwrap_or_default();
-    if constant_time_eq(given.as_bytes(), expected.as_bytes()) {
+    if expected.matches(&given) {
         next.run(request).await
     } else {
         (
@@ -139,12 +193,58 @@ mod tests {
     #[test]
     fn the_token_is_optional() {
         let open = ServerConfig::default();
-        assert!(!Access::from_config(&open).needs_token());
+        assert!(!Access::from_config(&open).unwrap().needs_token());
         let closed = ServerConfig {
             auth_token: "mine".into(),
             ..ServerConfig::default()
         };
-        assert_eq!(Access::from_config(&closed), Access::Token("mine".into()));
+        assert!(Access::from_config(&closed).unwrap().needs_token());
+    }
+
+    /// The hash of `abc`, from the SHA-256 standard.
+    const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+
+    #[test]
+    fn the_token_can_be_set_plain_or_hashed() {
+        for setting in [
+            "abc".to_string(),
+            format!("sha256:{ABC}"),
+            format!("sha256:{}", ABC.to_uppercase()),
+        ] {
+            let hash = TokenHash::from_setting(&setting).unwrap();
+            assert!(hash.matches("abc"), "{setting}");
+            // Neither the hash nor the whole setting gets anyone in.
+            for wrong in ["", "abd", ABC, &format!("sha256:{ABC}")] {
+                assert!(!hash.matches(wrong), "{setting}, {wrong}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_broken_hash_is_refused_and_not_repeated() {
+        let empty = "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855";
+        for hash in [
+            "",
+            "secret",
+            &ABC[1..],
+            &format!("{ABC}  -"),
+            &format!("+{}", &ABC[1..]),
+            &"é".repeat(32),
+            empty,
+        ] {
+            let error = TokenHash::from_setting(&format!("sha256:{hash}")).unwrap_err();
+            assert!(
+                hash.is_empty() || !error.to_string().contains(hash),
+                "{error}"
+            );
+        }
+    }
+
+    #[test]
+    fn plain_tokens_are_recognized() {
+        assert!(is_plain_token("abc"));
+        assert!(!is_plain_token(""));
+        assert!(!is_plain_token(&format!("sha256:{ABC}")));
     }
 
     #[test]

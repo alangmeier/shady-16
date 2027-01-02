@@ -28,7 +28,8 @@ pub struct ServerConfig {
     pub data_dir: PathBuf,
     /// Built web app to serve at `/`. Skipped when the directory does not exist.
     pub web_dir: PathBuf,
-    /// Shared secret clients must send. Empty disables authentication.
+    /// Shared secret clients must send, or better `sha256:` and its hash. Empty disables
+    /// authentication.
     pub auth_token: String,
     /// Public host names a server without a token answers to. Local ones always work.
     pub allowed_hosts: Vec<String>,

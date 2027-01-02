@@ -35,7 +35,7 @@ Open <http://localhost:8080>. Configuration lives in `compose.yaml`; for Immich 
 
 The downloaded `compose.yaml` is pinned to its release. Set `SHADY_VERSION` (for example in a `.env` next to it) to choose another, such as `0.1` to follow patches. Upgrade with `docker compose pull && docker compose up -d`. To build the image from a checkout instead, use `docker compose -f compose.yaml -f compose.build.yaml up -d --build`.
 
-> **Security:** Shady 16 has no user accounts. Set `SHADY_AUTH_TOKEN` whenever anyone other than you can reach the port, and [put it behind HTTPS](docs/configuration.md#https) before you use it over the internet.
+> **Security:** Shady 16 has no user accounts. Set [`SHADY_AUTH_TOKEN`](docs/configuration.md#access) whenever anyone other than you can reach the port, and [put it behind HTTPS](docs/configuration.md#https) before you use it over the internet.
 
 ## From source
 

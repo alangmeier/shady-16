@@ -51,6 +51,11 @@ async fn main() -> Result<()> {
             config.server.bind
         );
     }
+    if auth::is_plain_token(&config.server.auth_token) {
+        tracing::warn!(
+            "auth_token is stored as plain text: store its hash instead, see \"Access\" in docs/configuration.md"
+        );
+    }
 
     let app = api::router(state.clone(), &config.server);
     let listener = tokio::net::TcpListener::bind(config.server.bind)

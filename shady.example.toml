@@ -5,7 +5,7 @@
 bind = "0.0.0.0:8080"
 data_dir = "data"          # edits (.json sidecars) and thumbnail cache
 web_dir = "web"            # built web app, served at /
-auth_token = ""            # shared secret; empty = no auth (or set SHADY_AUTH_TOKEN)
+auth_token = ""            # "sha256:<hash of the token>"; empty = no auth (or set SHADY_AUTH_TOKEN)
 allowed_hosts = []         # public host names answered without a token, e.g. ["photos.example.com"]
 preview_source_size = 2560 # longest side of the working copy used for previews
 max_megapixels = 200       # larger photos are refused, to bound memory use

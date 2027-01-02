@@ -13,7 +13,7 @@ Colours come from the Orchid palette: `#B165C1` and `#18131A` (inverted rays `#1
 
 ## Palette
 
-The Orchid palette is the dark theme of the app (`OrchidColors` in `app/lib/app.dart`) and of [shady-16.com](https://shady-16.com). Change a colour here and in both.
+The Orchid palette is the dark theme of the app (`OrchidColors` in `app/lib/app.dart`), of [shady-16.com](https://shady-16.com) and of the docs site (`docs-site/src/styles/theme.css`). Change a colour here and in all three.
 
 | Role | Colour | Used for |
 | --- | --- | --- |
@@ -30,6 +30,8 @@ The Orchid palette is the dark theme of the app (`OrchidColors` in `app/lib/app.
 | Inactive track | `#4A3D4C` | Unfilled part of a slider. |
 
 Photos in the app lie on black, `#000000`.
+
+Only the docs site also has a light mode. Its accent is `#8A3F9B`, because `#B165C1` is too pale for links on white.
 
 ## Exports
 

@@ -1,0 +1,40 @@
+/* The Orchid palette, the same as in the app and on shady-16.com: see brand/README.md. */
+@media screen {
+  :root:not([data-theme='light']) {
+    --sl-color-white: #ebe3ed;
+    --sl-color-gray-1: #ebe3ed;
+    --sl-color-gray-2: #cbc2ce;
+    --sl-color-gray-3: #cbc2ce;
+    --sl-color-gray-4: #7a6c7e;
+    --sl-color-gray-5: #463e49;
+    --sl-color-gray-6: #2a212d;
+    --sl-color-black: #18131a;
+
+    --sl-color-accent-low: #4b3050;
+    --sl-color-accent: #b165c1;
+    --sl-color-accent-high: #d9a3e3;
+    --sl-color-text-invert: #1a0f1c;
+    --sl-color-bg-accent: #b165c1;
+
+    /* The bars have the color of the page, with a line at their edge. */
+    --sl-color-bg-nav: #18131a;
+    --sl-color-bg-sidebar: #18131a;
+    --sl-color-hairline: #463e49;
+    --sl-color-hairline-shade: #463e49;
+    --sl-color-backdrop-overlay: #18131aa8;
+  }
+
+  /* Links are light orchid, but filled buttons and the current page are orchid, as in the app. */
+  :root:not([data-theme='light']) :is(.sl-link-button.primary, .sidebar-content [aria-current='page']) {
+    border-color: #b165c1;
+    background-color: #b165c1;
+    color: #1a0f1c;
+  }
+
+  /* Darker than the accent, which is too pale for links on white. */
+  :root[data-theme='light'] {
+    --sl-color-accent-low: #f3dbf2;
+    --sl-color-accent: #8a3f9b;
+    --sl-color-accent-high: #4b3050;
+  }
+}

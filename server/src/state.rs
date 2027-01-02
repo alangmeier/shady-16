@@ -125,7 +125,7 @@ impl AppState {
         Ok(Self {
             libraries,
             store: EditStore::new(&config.server.data_dir),
-            access: Arc::new(Access::from_config(&config.server)),
+            access: Arc::new(Access::from_config(&config.server)?),
             thumbs: ThumbCache::new(&config.server.data_dir, config.server.thumbnail_cache_mb),
             render_threads,
             preview_source_size: config.server.preview_source_size,

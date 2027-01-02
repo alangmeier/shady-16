@@ -4,6 +4,7 @@ use std::io::{BufRead, BufReader};
 use std::process::{Command, Stdio};
 
 const WARNING: &str = "no auth_token set";
+const PLAIN_WARNING: &str = "auth_token is stored as plain text";
 
 /// Starts a server others can reach, with full logging, and returns its log up to "listening on".
 fn startup_log(token: &str) -> String {
@@ -35,7 +36,9 @@ fn startup_log(token: &str) -> String {
 
 #[test]
 fn warns_when_anyone_can_use_the_server() {
-    assert!(startup_log("").contains(WARNING));
+    let log = startup_log("");
+    assert!(log.contains(WARNING), "{log}");
+    assert!(!log.contains(PLAIN_WARNING), "{log}");
 }
 
 #[test]
@@ -43,4 +46,14 @@ fn never_contains_the_token() {
     let log = startup_log("do-not-log-me");
     assert!(!log.contains("do-not-log-me"), "{log}");
     assert!(!log.contains(WARNING), "{log}");
+    assert!(log.contains(PLAIN_WARNING), "{log}");
+}
+
+#[test]
+fn a_hashed_token_gives_no_warning() {
+    let hash = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    let log = startup_log(&format!("sha256:{hash}"));
+    assert!(!log.contains(WARNING), "{log}");
+    assert!(!log.contains(PLAIN_WARNING), "{log}");
+    assert!(!log.contains(hash), "{log}");
 }

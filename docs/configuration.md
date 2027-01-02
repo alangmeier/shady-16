@@ -9,7 +9,7 @@ Shady 16 reads a TOML file (default `shady.toml`, in Docker `/config/shady.toml`
 | `bind` | `0.0.0.0:8080` | `SHADY_BIND` | Listen address |
 | `data_dir` | `data` | `SHADY_DATA_DIR` | Edits and thumbnail cache. **Back this up**: it holds your edits. |
 | `web_dir` | `web` | `SHADY_WEB_DIR` | Built web app served at `/`. If missing, only the API is served. |
-| `auth_token` | empty | `SHADY_AUTH_TOKEN` | Shared secret clients must send. Empty disables auth; see [Access](#access). |
+| `auth_token` | empty | `SHADY_AUTH_TOKEN` | `sha256:` and the hash of the token clients must send. Empty disables auth; see [Access](#access). |
 | `allowed_hosts` | `[]` | `SHADY_ALLOWED_HOSTS` (comma-separated) | Public host names a server without a token answers to; see [Access](#access). |
 | `trusted_proxies` | `[]` | `SHADY_TRUSTED_PROXIES` (comma-separated) | IP addresses or ranges of reverse proxies that may name the client's address; see [HTTPS](#https). |
 | `preview_source_size` | `2560` | | Longest side of the in-memory working copy used for previews. Higher is sharper when zoomed, but slower. |
@@ -29,7 +29,19 @@ Other variables:
 Shady 16 has no user accounts. The access token is optional, and none is set by default.
 
 - **Without a token**, anyone who can reach the server can see, edit and export every photo in every library. Use this only on your own machine or a network you trust. The server says so in the log when it starts.
-- **With a token** (`auth_token` or `SHADY_AUTH_TOKEN`), clients must enter it first. Set one whenever anyone else can reach the server. Use a random one of at least 16 characters, for example from `openssl rand -base64 24`.
+- **With a token** (`auth_token` or `SHADY_AUTH_TOKEN`), clients must enter it first. Set one whenever anyone else can reach the server. Use a random one of at least 16 characters.
+
+Store only the hash of the token, so that nobody can read the token itself in the configuration. This makes a random token and its hash:
+
+```sh
+token=$(openssl rand -base64 24)
+echo "Enter in the app:  $token"
+echo "SHADY_AUTH_TOKEN:  sha256:$(printf %s "$token" | openssl dgst -sha256 -r | cut -d' ' -f1)"
+```
+
+Keep the token in a password manager: it can't be recovered from the hash. Don't hash a short or reused password this way, because it can be guessed from its hash. To hash a token you already use, replace the first line with `read -rs token`, then type it and press Enter.
+
+A plain token in `auth_token` still works, but the server warns about it in the log when it starts. The app always asks for the token, never the hash, and remembers it on the device.
 
 Wrong tokens are limited per client address, so nobody can try them out quickly. Five are allowed at once, then one more every 10 seconds. After that, the server answers `429` until the wait is over, even to the right token. Everyone who shares the address waits too, for example all devices behind the same router when they come over the internet. IPv6 addresses from the same /64 network count as one. The server logs the address when it starts to refuse it.
 

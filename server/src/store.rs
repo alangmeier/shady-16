@@ -3,6 +3,7 @@
 //! Layout: `<data_dir>/edits/<library-id>/<sha256(asset-id)>.json`. Hashing keeps file names
 //! short and filesystem-safe for any asset id; the id itself is stored inside the file.
 
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -27,6 +28,13 @@ pub struct EditFile {
     /// Unix seconds.
     pub updated_at: u64,
     pub recipe: RecipeDto,
+}
+
+/// The part of an [`EditFile`] that says whether this version can read the rest.
+#[derive(Deserialize)]
+struct Header {
+    format: String,
+    version: u32,
 }
 
 impl EditFile {
@@ -55,18 +63,28 @@ impl EditStore {
         let path = self.path(library, asset);
         let text = match tokio::fs::read_to_string(&path).await {
             Ok(text) => text,
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(e) => return Err(e.into()),
+            Err(e) if e.kind() == ErrorKind::NotFound => return Ok(None),
+            Err(e) => {
+                let problem = "The saved edit of this photo can't be read.";
+                let detail = format!("{}: {e}", path.display());
+                return Err(AppError::storage(problem, detail));
+            }
         };
-        let file: EditFile = serde_json::from_str(&text)
-            .map_err(|e| anyhow::anyhow!("corrupt edit file {}: {e}", path.display()))?;
-        if file.format != FORMAT || file.version > VERSION {
-            return Err(AppError::BadRequest(format!(
-                "the saved edit has format {} v{}; this Shady 16 reads {FORMAT} up to v{VERSION}",
-                file.format, file.version
+        let corrupt = |e| {
+            let problem = "The saved edit of this photo is damaged and can't be read.";
+            AppError::storage(problem, format!("{}: {e}", path.display()))
+        };
+        // First, because a newer version may have changed the rest.
+        let header: Header = serde_json::from_str(&text).map_err(corrupt)?;
+        if header.format != FORMAT || header.version > VERSION {
+            return Err(AppError::NewerEdit(format!(
+                "{} has format {} v{}; this Shady 16 reads {FORMAT} up to v{VERSION}",
+                path.display(),
+                header.format,
+                header.version
             )));
         }
-        Ok(Some(file))
+        Ok(Some(serde_json::from_str(&text).map_err(corrupt)?))
     }
 
     /// Saves atomically (write to a temp file, then rename), so a crash never leaves half a file.
@@ -90,19 +108,21 @@ impl EditStore {
         };
         let path = self.path(library, asset);
         let dir = path.parent().expect("edit path has a parent");
-        tokio::fs::create_dir_all(dir).await?;
+        let failed = |e| cannot_write(&path, &e);
+        tokio::fs::create_dir_all(dir).await.map_err(failed)?;
         let tmp = path.with_extension("json.tmp");
         let json = serde_json::to_vec_pretty(&file).map_err(anyhow::Error::from)?;
-        tokio::fs::write(&tmp, json).await?;
-        tokio::fs::rename(&tmp, &path).await?;
+        tokio::fs::write(&tmp, json).await.map_err(failed)?;
+        tokio::fs::rename(&tmp, &path).await.map_err(failed)?;
         Ok(file)
     }
 
     pub async fn delete(&self, library: &str, asset: &str) -> AppResult<()> {
-        match tokio::fs::remove_file(self.path(library, asset)).await {
+        let path = self.path(library, asset);
+        match tokio::fs::remove_file(&path).await {
             Ok(()) => Ok(()),
-            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
-            Err(e) => Err(e.into()),
+            Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
+            Err(e) => Err(cannot_write(&path, &e)),
         }
     }
 
@@ -111,6 +131,14 @@ impl EditStore {
             .join(library)
             .join(format!("{}.json", hex_sha256(asset)))
     }
+}
+
+fn cannot_write(path: &Path, e: &std::io::Error) -> AppError {
+    let problem = match e.kind() {
+        ErrorKind::StorageFull => "The server's disk is full.",
+        _ => "The server can't write to its data directory.",
+    };
+    AppError::storage(problem, format!("{}: {e}", path.display()))
 }
 
 pub fn hex_sha256(s: &str) -> String {
@@ -156,6 +184,7 @@ mod tests {
             .unwrap()
             .replace("\"version\": 1", "\"version\": 99");
         std::fs::write(&path, text).unwrap();
-        assert!(store.get("lib", "x").await.is_err());
+        let result = store.get("lib", "x").await;
+        assert!(matches!(result, Err(AppError::NewerEdit(_))));
     }
 }

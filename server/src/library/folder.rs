@@ -66,7 +66,7 @@ impl FolderLibrary {
         let path = self.resolve(asset)?;
         let bytes = tokio::fs::read(&path)
             .await
-            .map_err(|e| not_found_or(e, asset))?;
+            .map_err(|e| unreadable(&e, &path, asset))?;
         let name = path
             .file_name()
             .map(|n| n.to_string_lossy().into_owned())
@@ -85,7 +85,7 @@ impl FolderLibrary {
         let path = self.resolve(asset)?;
         let meta = tokio::fs::metadata(&path)
             .await
-            .map_err(|e| not_found_or(e, asset))?;
+            .map_err(|e| unreadable(&e, &path, asset))?;
         if !meta.is_file() {
             return Err(AppError::NotFound(format!("asset {asset}")));
         }
@@ -110,9 +110,7 @@ impl FolderLibrary {
         let files = tokio::task::spawn_blocking(move || scan(&root))
             .await
             .map_err(|e| AppError::Internal(e.into()))?
-            .map_err(|e| {
-                AppError::Upstream(format!("cannot read folder {}: {e}", self.root.display()))
-            })?;
+            .map_err(|e| self.unavailable(&e))?;
         let files = Arc::new(files);
         *self.scan.lock().unwrap() = Some((Instant::now(), files.clone()));
         Ok(files)
@@ -157,8 +155,14 @@ impl FolderLibrary {
 
     /// Not the same as a missing photo: the folder may be back in a moment.
     fn unavailable(&self, e: &std::io::Error) -> AppError {
-        tracing::error!("cannot read folder {}: {e}", self.root.display());
-        AppError::Upstream(format!("cannot read the photos of {}", self.name))
+        let problem = match e.kind() {
+            ErrorKind::NotFound => "The folder of this library was not found.",
+            ErrorKind::PermissionDenied => {
+                "The server isn't allowed to read the folder of this library."
+            }
+            _ => "The folder of this library can't be read.",
+        };
+        AppError::upstream(problem, format!("{}: {e}", self.root.display()))
     }
 }
 
@@ -221,12 +225,13 @@ fn encode_id(rel: &str) -> String {
     URL_SAFE_NO_PAD.encode(rel.as_bytes())
 }
 
-fn not_found_or(e: std::io::Error, asset: &str) -> AppError {
-    if e.kind() == std::io::ErrorKind::NotFound {
-        AppError::NotFound(format!("asset {asset}"))
-    } else {
-        AppError::Internal(e.into())
-    }
+fn unreadable(e: &std::io::Error, path: &Path, asset: &str) -> AppError {
+    let problem = match e.kind() {
+        ErrorKind::NotFound => return AppError::NotFound(format!("asset {asset}")),
+        ErrorKind::PermissionDenied => "The server isn't allowed to read the file of this photo.",
+        _ => "The file of this photo can't be read.",
+    };
+    AppError::upstream(problem, format!("{}: {e}", path.display()))
 }
 
 #[cfg(test)]
@@ -298,8 +303,10 @@ mod tests {
             let result = lib.version(&encode_id(missing)).await;
             assert!(matches!(result, Err(AppError::NotFound(_))), "{missing}");
         }
+        let result = lib.original(&encode_id("folder.jpg")).await;
+        assert!(matches!(result, Err(AppError::Upstream { .. })));
         drop(dir);
         let result = lib.version(&encode_id("x.jpg")).await;
-        assert!(matches!(result, Err(AppError::Upstream(_))));
+        assert!(matches!(result, Err(AppError::Upstream { .. })));
     }
 }

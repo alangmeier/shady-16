@@ -112,8 +112,9 @@ impl ImmichLibrary {
             .fetch(&format!("assets/{asset}/thumbnail?size=thumbnail"))
             .await?;
         if blob.content_type == UNKNOWN_TYPE {
-            return Err(AppError::Upstream(
-                "Immich sent something that is not an image".into(),
+            return Err(AppError::upstream(
+                "Immich sent something that is not an image.",
+                format!("asset {asset}"),
             ));
         }
         Ok(blob)
@@ -128,7 +129,7 @@ impl ImmichLibrary {
                 .await
             {
                 Ok(blob) => return Ok(Some(blob)),
-                Err(AppError::NotFound(_) | AppError::Upstream(_)) => continue,
+                Err(AppError::NotFound(_) | AppError::Upstream { .. }) => continue,
                 Err(e) => return Err(e),
             }
         }
@@ -145,7 +146,7 @@ impl ImmichLibrary {
     }
 
     async fn fetch(&self, path: &str) -> AppResult<Blob> {
-        let response = check(self.get(path).await?, path).await?;
+        let response = check(self.get(path).await?, "photo").await?;
         let content_type = response
             .headers()
             .get(reqwest::header::CONTENT_TYPE)
@@ -200,15 +201,29 @@ async fn check(response: Response, what: &str) -> AppResult<Response> {
         StatusCode::NOT_FOUND | StatusCode::BAD_REQUEST => {
             Err(AppError::NotFound(what.to_string()))
         }
-        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(AppError::Upstream(
-            "Immich rejected the API key (check it and its permissions)".into(),
+        StatusCode::UNAUTHORIZED | StatusCode::FORBIDDEN => Err(AppError::upstream(
+            "Immich refused access: its API key is wrong or lacks a permission.",
+            format!("{} from {}", response.status(), response.url()),
         )),
-        s => Err(AppError::Upstream(format!("Immich answered {s}"))),
+        s => Err(AppError::upstream(
+            "Immich reported an error.",
+            format!("{s} from {}", response.url()),
+        )),
     }
 }
 
 fn upstream(e: reqwest::Error) -> AppError {
-    AppError::Upstream(format!("cannot reach Immich: {e}"))
+    // `:#` adds the causes, such as a refused connection.
+    let problem = if e.is_timeout() {
+        "Immich took too long to answer."
+    } else if e.is_connect() {
+        "The server can't connect to Immich."
+    } else if e.is_decode() {
+        "Immich sent an answer that Shady 16 doesn't understand."
+    } else {
+        "The connection to Immich failed."
+    };
+    AppError::upstream(problem, format!("{:#}", anyhow::Error::from(e)))
 }
 
 #[cfg(test)]
@@ -254,7 +269,12 @@ mod tests {
             .route(
                 "/api/assets/down",
                 get(|| async { StatusCode::BAD_GATEWAY }),
-            );
+            )
+            .route(
+                "/api/assets/locked",
+                get(|| async { StatusCode::FORBIDDEN }),
+            )
+            .route("/api/assets/odd", get(|| async { "<html>" }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         tokio::spawn(async move { axum::serve(listener, app).await });
@@ -262,7 +282,25 @@ mod tests {
 
         assert!(lib.info("here").await.is_ok());
         assert!(matches!(lib.info("gone").await, Err(AppError::NotFound(_))));
-        assert!(matches!(lib.info("down").await, Err(AppError::Upstream(_))));
+        for (asset, expected, logged) in [
+            ("down", "Immich reported an error.", "502 Bad Gateway"),
+            (
+                "locked",
+                "Immich refused access: its API key is wrong or lacks a permission.",
+                "403 Forbidden",
+            ),
+            (
+                "odd",
+                "Immich sent an answer that Shady 16 doesn't understand.",
+                "expected value",
+            ),
+        ] {
+            let Err(AppError::Upstream { problem, detail }) = lib.info(asset).await else {
+                panic!("{asset}");
+            };
+            assert_eq!(problem, expected);
+            assert!(detail.contains(logged), "{detail}");
+        }
     }
 
     #[test]
@@ -295,8 +333,10 @@ mod tests {
 
         let photo = lib.thumbnail("photo").await.unwrap();
         assert_eq!(photo.content_type, "image/webp");
+        let gone = lib.thumbnail("gone").await.err().unwrap();
+        assert_eq!(gone.to_string(), "photo not found");
         let page = lib.thumbnail("page").await;
-        assert!(matches!(page, Err(AppError::Upstream(_))));
+        assert!(matches!(page, Err(AppError::Upstream { .. })));
     }
 
     #[test]

@@ -43,7 +43,7 @@ Keep the token in a password manager: it can't be recovered from the hash. Don't
 
 A plain token in `auth_token` still works, but the server warns about it in the log when it starts. The app always asks for the token, never the hash, and remembers it on the device.
 
-Wrong tokens are limited per client address, so nobody can try them out quickly. Five are allowed at once, then one more every 10 seconds. After that, the server answers `429` until the wait is over, even to the right token. Everyone who shares the address waits too, for example all devices behind the same router when they come over the internet. IPv6 addresses from the same /64 network count as one. The server logs the address when it starts to refuse it.
+Wrong tokens are limited per client address, so nobody can try them out quickly. Five are allowed at once, then one more every minute. After that, the server answers `429` until the wait is over, at most a minute, even to the right token. The message says how long. Everyone who shares the address waits too, for example all devices behind the same router when they come over the internet. IPv6 addresses from the same /64 network count as one. The server logs the address when it starts to refuse it.
 
 Without a token, the server answers only to an IP address or a local name: `localhost`, a name without a dot such as `nas`, or one ending in `.local`, `.lan`, `.home`, `.home.arpa` or `.internal`. Otherwise a website you visit could reach it through your browser. If you open it under another name, for example through a reverse proxy that handles sign-in, add that name to `allowed_hosts`.
 

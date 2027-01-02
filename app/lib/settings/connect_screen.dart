@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 
 import '../api/shady_api.dart';
@@ -22,8 +24,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
   bool _busy = false;
   String? _error;
 
+  /// Set while the server refuses every token, and once more when that is over (0 left).
+  ({int total, int left})? _wait;
+  Timer? _ticker;
+
+  bool get _blocked => (_wait?.left ?? 0) > 0;
+
   @override
   void dispose() {
+    _ticker?.cancel();
     _url.dispose();
     _token.dispose();
     super.dispose();
@@ -36,15 +45,34 @@ class _ConnectScreenState extends State<ConnectScreen> {
     return url.isScheme('http') && !isPrivateHost(url.host) ? url.host : null;
   }
 
+  void _startWait(int seconds) {
+    _wait = (total: seconds, left: seconds);
+    _ticker = Timer.periodic(const Duration(seconds: 1), (ticker) {
+      // The tick also counts the seconds that a browser skipped in a background tab.
+      final left = seconds - ticker.tick;
+      if (left <= 0) ticker.cancel();
+      setState(() => _wait = (total: seconds, left: left));
+    });
+  }
+
+  void _endWait() {
+    _ticker?.cancel();
+    _wait = null;
+  }
+
   Future<void> _connect() async {
     final url = ServerSettings.parseUrl(_url.text);
     if (url == null) {
-      setState(() => _error = 'Enter the server address, for example 192.168.1.10:8080');
+      setState(() {
+        _error = 'Enter the server address, for example 192.168.1.10:8080';
+        _endWait();
+      });
       return;
     }
     setState(() {
       _busy = true;
       _error = null;
+      _endWait();
     });
     final settings = ServerSettings(url: url, token: _token.text.trim());
     final api = ShadyApi(baseUrl: url, token: settings.token);
@@ -57,7 +85,15 @@ class _ConnectScreenState extends State<ConnectScreen> {
       await settings.save();
       if (mounted) widget.onConnected(settings);
     } on ShadyException catch (e) {
-      if (mounted) setState(() => _error = e.isUnauthorized ? 'Wrong token' : e.message);
+      if (!mounted) return;
+      final wait = e.status == 429 ? e.retryAfter?.inSeconds ?? 0 : 0;
+      setState(() {
+        if (wait > 0) {
+          _startWait(wait);
+        } else {
+          _error = e.isUnauthorized ? 'Wrong token' : e.message;
+        }
+      });
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -85,6 +121,8 @@ class _ConnectScreenState extends State<ConnectScreen> {
                     const SizedBox(height: 24),
                     TextField(
                       controller: _url,
+                      // The wait belongs to the server that asked for it.
+                      onChanged: (_) => _wait == null ? null : setState(_endWait),
                       keyboardType: TextInputType.url,
                       autocorrect: false,
                       textInputAction: TextInputAction.next,
@@ -101,7 +139,7 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       autocorrect: false,
                       autofillHints: const [AutofillHints.password],
                       textInputAction: TextInputAction.done,
-                      onSubmitted: (_) => _busy ? null : _connect(),
+                      onSubmitted: (_) => _busy || _blocked ? null : _connect(),
                       decoration: const InputDecoration(
                         labelText: 'Token (if the server has one)',
                         border: OutlineInputBorder(),
@@ -118,9 +156,13 @@ class _ConnectScreenState extends State<ConnectScreen> {
                       const SizedBox(height: 12),
                       Text(_error!, style: TextStyle(color: theme.colorScheme.error)),
                     ],
+                    if (_wait case (:final total, :final left)) ...[
+                      const SizedBox(height: 12),
+                      _WaitMessage(total: total, left: left),
+                    ],
                     const SizedBox(height: 20),
                     FilledButton(
-                      onPressed: _busy ? null : _connect,
+                      onPressed: _busy || _blocked ? null : _connect,
                       child: Text(_busy ? 'Connecting…' : 'Connect'),
                     ),
                   ],
@@ -128,6 +170,35 @@ class _ConnectScreenState extends State<ConnectScreen> {
               ),
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// Counts down until the server accepts a token again.
+class _WaitMessage extends StatelessWidget {
+  const _WaitMessage({required this.total, required this.left});
+
+  final int total;
+  final int left;
+
+  static String _text(int seconds) => seconds > 0
+      ? 'Too many wrong tokens. Try again in $seconds ${seconds == 1 ? 'second' : 'seconds'}.'
+      : 'You can try again now.';
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      liveRegion: true,
+      // Changes only when the wait is over, so that a screen reader doesn't read every second.
+      label: _text(left > 0 ? total : 0),
+      excludeSemantics: true,
+      child: Text(
+        _text(left),
+        style: TextStyle(
+          color: left > 0 ? Theme.of(context).colorScheme.error : null,
+          fontFeatures: const [FontFeature.tabularFigures()],
         ),
       ),
     );

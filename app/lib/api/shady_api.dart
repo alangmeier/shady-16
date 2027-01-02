@@ -8,10 +8,13 @@ import '../models/recipe.dart';
 
 /// Thrown for any failed API call. [message] is safe to show to the user.
 class ShadyException implements Exception {
-  ShadyException(this.message, [this.status]);
+  ShadyException(this.message, [this.status, this.retryAfter]);
 
   final String message;
   final int? status;
+
+  /// How long the server asks to wait before the next try, if it says so in seconds.
+  final Duration? retryAfter;
 
   bool get isUnauthorized => status == 401;
 
@@ -189,7 +192,12 @@ class ShadyApi {
     } on FormatException {
       // Not JSON; keep the generic message.
     }
-    throw ShadyException(message, response.statusCode);
+    final wait = response.headers['retry-after'] ?? '';
+    throw ShadyException(
+      message,
+      response.statusCode,
+      RegExp(r'^\d{1,9}$').hasMatch(wait) ? Duration(seconds: int.parse(wait)) : null,
+    );
   }
 
   Future<Object?> _json(http.Response response) async {

@@ -46,7 +46,7 @@ class _ShadyAppState extends State<ShadyApp> {
     return MaterialApp(
       title: 'Shady 16',
       debugShowCheckedModeBanner: false,
-      theme: _theme(),
+      theme: shadyTheme(),
       home: !_loaded
           ? const Scaffold(body: Center(child: CircularProgressIndicator()))
           : settings == null
@@ -79,12 +79,14 @@ abstract final class OrchidColors {
   static const onAccentContainer = Color(0xFFF3DBF2);
   static const inactiveTrack = Color(0xFF4A3D4C);
   static const chrome = Color(0xFF18131A);
+  static const raised = Color(0xFF2A212D);
   static const text = Color(0xFFEBE3ED);
   static const mutedText = Color(0xFFCBC2CE);
   static const divider = Color(0xFF463E49);
+  static const edge = Color(0xFF7A6C7E);
 }
 
-ThemeData _theme() {
+ThemeData shadyTheme() {
   final scheme = ColorScheme.fromSeed(
     seedColor: OrchidColors.accent,
     brightness: Brightness.dark,
@@ -96,8 +98,13 @@ ThemeData _theme() {
     secondaryContainer: OrchidColors.accentContainer,
     onSecondaryContainer: OrchidColors.onAccentContainer,
     surface: OrchidColors.chrome,
+    surfaceContainerLow: OrchidColors.raised,
+    surfaceContainer: OrchidColors.raised,
+    surfaceContainerHigh: OrchidColors.raised,
+    surfaceContainerHighest: OrchidColors.raised,
     onSurface: OrchidColors.text,
     onSurfaceVariant: OrchidColors.mutedText,
+    outline: OrchidColors.edge,
     outlineVariant: OrchidColors.divider,
   );
   return ThemeData(
@@ -105,6 +112,11 @@ ThemeData _theme() {
     useMaterial3: true,
     scaffoldBackgroundColor: scheme.surface,
     visualDensity: VisualDensity.standard,
+    // Without this, the bar changes colour when content scrolls under it.
+    appBarTheme: const AppBarTheme(
+      backgroundColor: OrchidColors.chrome,
+      scrolledUnderElevation: 0,
+    ),
     sliderTheme: const SliderThemeData(
       showValueIndicator: ShowValueIndicator.never,
       activeTrackColor: OrchidColors.accent,

@@ -4,8 +4,8 @@
   "description": "Simple, self-hosted photo editor",
   "start_url": ".",
   "display": "standalone",
-  "background_color": "#151515",
-  "theme_color": "#151515",
+  "background_color": "#18131A",
+  "theme_color": "#18131A",
   "orientation": "any",
   "prefer_related_applications": false,
   "icons": [

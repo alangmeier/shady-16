@@ -1863,6 +1863,7 @@ dependencies = [
  "base64 0.23.1",
  "chrono",
  "image",
+ "ipnet",
  "kamadak-exif",
  "rawler",
  "reqwest",

@@ -17,7 +17,7 @@ use tower_http::services::{ServeDir, ServeFile};
 use tower_http::set_header::SetResponseHeaderLayer;
 use tower_http::trace::TraceLayer;
 
-use crate::auth::{check_host, require_token};
+use crate::auth::{check_host, require_token, TokenCheck};
 use crate::config::ServerConfig;
 use crate::error::AppResult;
 use crate::imaging::{self, Format};
@@ -34,6 +34,7 @@ const DEFAULT_PREVIEW: u32 = 1600;
 
 pub fn router(state: Arc<AppState>, config: &ServerConfig) -> Router {
     let asset = "/libraries/{library}/assets/{asset}";
+    let token_check = Arc::new(TokenCheck::new(state.access.clone(), config));
     let api = Router::new()
         .route("/libraries", get(libraries))
         .route("/libraries/{library}/assets", get(list_assets))
@@ -44,10 +45,7 @@ pub fn router(state: Arc<AppState>, config: &ServerConfig) -> Router {
         )
         .route(&format!("{asset}/preview"), post(preview))
         .route(&format!("{asset}/export"), post(export))
-        .route_layer(middleware::from_fn_with_state(
-            state.access.clone(),
-            require_token,
-        ))
+        .route_layer(middleware::from_fn_with_state(token_check, require_token))
         // Added after the auth layer, so it stays public: clients use it to discover the server.
         .route("/health", get(health))
         .layer(middleware::from_fn_with_state(
@@ -419,7 +417,10 @@ fn export_name(original: &str, format: Format) -> String {
 
 #[cfg(test)]
 mod tests {
+    use std::net::SocketAddr;
+
     use axum::body::Body;
+    use axum::extract::ConnectInfo;
     use exif::{Tag, Value};
     use tower::ServiceExt;
 
@@ -485,6 +486,76 @@ mod tests {
             status(server(), "/api/health", &[host]).await,
             StatusCode::OK
         );
+    }
+
+    /// A server with the token `right` and one trusted proxy, 10.0.0.1.
+    fn behind_a_proxy() -> Router {
+        let config = Config {
+            server: ServerConfig {
+                auth_token: "right".into(),
+                trusted_proxies: vec!["10.0.0.1".to_string()].try_into().unwrap(),
+                ..ServerConfig::default()
+            },
+            libraries: Vec::new(),
+        };
+        router(Arc::new(AppState::new(&config).unwrap()), &config.server)
+    }
+
+    /// Lists the libraries through the proxy, for the client at this address.
+    async fn ask(app: &Router, client: &str, token: &str) -> Response {
+        let mut request = Request::builder()
+            .uri("/api/libraries")
+            .header("x-forwarded-for", client)
+            .header("authorization", format!("Bearer {token}"))
+            .body(Body::empty())
+            .unwrap();
+        let proxy = SocketAddr::from(([10, 0, 0, 1], 4000));
+        request.extensions_mut().insert(ConnectInfo(proxy));
+        app.clone().oneshot(request).await.unwrap()
+    }
+
+    #[tokio::test]
+    async fn too_many_wrong_tokens_make_a_client_wait() {
+        let app = behind_a_proxy();
+        for _ in 0..20 {
+            let response = ask(&app, "203.0.113.5", "").await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+        for _ in 0..5 {
+            let response = ask(&app, "203.0.113.5", "wrong").await;
+            assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        }
+        for token in ["wrong", "right"] {
+            let response = ask(&app, "203.0.113.5", token).await;
+            assert_eq!(response.status(), StatusCode::TOO_MANY_REQUESTS, "{token}");
+            let wait = response.headers()["retry-after"].to_str().unwrap();
+            assert!((1..=10).contains(&wait.parse::<u32>().unwrap()), "{wait}");
+            let body = axum::body::to_bytes(response.into_body(), 1000).await;
+            let body: serde_json::Value = serde_json::from_slice(&body.unwrap()).unwrap();
+            let message = "too many wrong tokens, try again in a moment";
+            assert_eq!(body, json!({ "error": message }));
+        }
+        let response = ask(&app, "203.0.113.5", "").await;
+        assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+        let health = Request::builder().uri("/api/health");
+        let health = health.body(Body::empty()).unwrap();
+        let response = app.clone().oneshot(health).await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+    }
+
+    #[tokio::test]
+    async fn clients_behind_one_proxy_do_not_lock_each_other_out() {
+        let app = behind_a_proxy();
+        for _ in 0..6 {
+            ask(&app, "203.0.113.5", "wrong").await;
+        }
+        let blocked = ask(&app, "203.0.113.5", "right").await;
+        assert_eq!(blocked.status(), StatusCode::TOO_MANY_REQUESTS);
+        let other = ask(&app, "203.0.113.6", "right").await;
+        assert_eq!(other.status(), StatusCode::OK);
+        // What a client puts in the header itself comes first, and changes nothing.
+        let spoofed = ask(&app, "203.0.113.6, 203.0.113.5", "right").await;
+        assert_eq!(spoofed.status(), StatusCode::TOO_MANY_REQUESTS);
     }
 
     #[tokio::test]

@@ -95,8 +95,9 @@ class _EditorScreenState extends State<EditorScreen> {
           builder: (context, _) => Scaffold(
             appBar: _appBar(context),
             body: LayoutBuilder(builder: (context, constraints) {
-              final preview = _PreviewArea(controller: _controller);
-              if (constraints.maxWidth >= _wideLayout) {
+              final wide = constraints.maxWidth >= _wideLayout;
+              final preview = _PreviewArea(controller: _controller, compact: !wide);
+              if (wide) {
                 return Row(
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
@@ -165,9 +166,12 @@ class _EditorScreenState extends State<EditorScreen> {
 }
 
 class _PreviewArea extends StatelessWidget {
-  const _PreviewArea({required this.controller});
+  const _PreviewArea({required this.controller, required this.compact});
 
   final EditorController controller;
+
+  /// Narrow layout, with the controls below the photo.
+  final bool compact;
 
   @override
   Widget build(BuildContext context) {
@@ -204,19 +208,19 @@ class _PreviewArea extends StatelessWidget {
           );
         }
 
+        // Room to grab a full-size crop frame next to the edge of a phone's screen.
+        final margin = EdgeInsets.all(c.cropping && compact ? 24 : 12);
         return Stack(
           fit: StackFit.expand,
           children: [
-            Padding(padding: const EdgeInsets.all(12), child: image),
+            Padding(padding: margin, child: image),
             if (preview != null && c.cropping)
-              Padding(
-                padding: const EdgeInsets.all(12),
-                child: CropOverlay(
-                  imageSize: Size(preview.width.toDouble(), preview.height.toDouble()),
-                  crop: c.draftCrop,
-                  aspect: c.cropAspect,
-                  onChanged: c.updateCrop,
-                ),
+              CropOverlay(
+                imageSize: Size(preview.width.toDouble(), preview.height.toDouble()),
+                margin: margin,
+                crop: c.draftCrop,
+                aspect: c.cropAspect,
+                onChanged: c.updateCrop,
               ),
             if (preview == null && c.error == null)
               const Center(child: CircularProgressIndicator()),
